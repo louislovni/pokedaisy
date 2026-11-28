@@ -35,8 +35,10 @@
 #include "guide_view.h"
 #include "browser.h"
 #include "data_gen.h"
+#include "assist_fr_gen.h"
 #include "pk_nds_field.h"
 #include <ctime>
+#include <cstdarg>
 #include "pk_nds_call_memory.h"
 #include "core/crypto/sha1.h"
 #include <fstream>
@@ -2189,6 +2191,134 @@ RETRO_API void retro_pd_weather_cart(const char* ndsPath){
   if(path!=pd_ds::sky::cart){pd_ds::sky::cart=path;if(pd_ds::sky::cartState<0)pd_ds::sky::cartState=0;}
 }
 RETRO_API void retro_pd_nature(int on){nat_set_on(on!=0);}
+
+// Capsule's assistant (the same JSON as the GBA core's retro_pd_assist, pd_assist.inc): the team with IVs / EVs / nature /
+// stats, the place's wild Pokemon and their odds, from the companion's own snapshot (read every 12 frames). Names in French
+// when the frontend said so (retro_pd_language "fr"; this core's own screens keep their language).
+namespace pd_ds::assist {
+bool french=false;
+struct Out {
+  char* p;int cap,n=0;
+  void raw(const char* s){for(;*s;++s){if(n+1<cap)p[n]=*s;++n;}}
+  void fmt(const char* f,...){char b[256];va_list a;va_start(a,f);std::vsnprintf(b,sizeof b,f,a);va_end(a);raw(b);}
+  void str(const char* s){
+    raw("\"");
+    for(;s&&*s;++s){
+      const unsigned char c=(unsigned char)*s;
+      if(c=='"'||c=='\\'){char e[3]={'\\',char(c),0};raw(e);}
+      else if(c<0x20){fmt("\\u%04x",c);}
+      else{char e[2]={char(c),0};raw(e);}
+    }
+    raw("\"");
+  }
+};
+const char* species(int id){
+  if(french&&id>=0&&id<int(std::size(pd_ds_fr::species))&&!(companionGame==DsGame::Johto&&ds_origin()))return pd_ds_fr::species[id];
+  return ds_species(id,companionGame);
+}
+const char* move(int id){
+  if(french&&id>0&&id<int(std::size(pd_ds_fr::moves))&&!(companionGame==DsGame::Johto&&ds_origin()))return pd_ds_fr::moves[id];
+  return ds_move(id,companionGame);
+}
+const char* item(int id){
+  if(french&&id>0&&id<int(std::size(pd_ds_fr::items))&&!(companionGame==DsGame::Johto&&ds_origin()))return pd_ds_fr::items[id];
+  return ds_item(id,companionGame);
+}
+const char* nature(int n){
+  static const char* const FR[25]={"Hardi","Solo","Brave","Rigide","Mauvais","Assuré","Docile","Relax","Malin","Lâche",
+    "Timide","Pressé","Sérieux","Jovial","Naïf","Modeste","Doux","Discret","Pudique","Foufou","Calme","Gentil","Malpoli",
+    "Prudent","Bizarre"};
+  if(n<0||n>=25)return "";
+  return french?FR[n]:ds_nature(n);
+}
+const char* status(const DsMon& m){
+  if(m.hp==0)return "";
+  if(m.status&7)return "SLP";
+  if(m.status&0x20)return "FRZ";
+  if(m.status&0x10)return "BRN";
+  if(m.status&0x40)return "PAR";
+  if(m.status&0x80)return "TOX";
+  if(m.status&0x08)return "PSN";
+  return "";
+}
+// Hidden Power's type from the IVs (HP, Atk, Def, Spe, SpA, SpD: the cartridge's order, as here).
+const char* hidden_power(const DsMon& m){
+  static const char* const EN[16]={"Fighting","Flying","Poison","Ground","Rock","Bug","Ghost","Steel","Fire","Water",
+    "Grass","Electric","Psychic","Ice","Dragon","Dark"};
+  static const char* const FR[16]={"Combat","Vol","Poison","Sol","Roche","Insecte","Spectre","Acier","Feu","Eau","Plante",
+    "Électrik","Psy","Glace","Dragon","Ténèbres"};
+  int bits=0;
+  for(int i=0;i<6;++i)bits|=(m.ivs[i]&1)<<i;
+  const int t=bits*15/63;
+  return french?FR[t]:EN[t];
+}
+const char* method(int m){
+  static const char* const FR[10]={"Herbes / grotte","Herbes sombres","Herbes qui bougent","Surf","Eau agitée","Méga Canne",
+    "Pêche en eau agitée","Canne","Super Canne","Éclate-Roc"};
+  return m>=0&&m<10?(french?FR[m]:ds_guide_method(m)):"";
+}
+}
+RETRO_API void retro_pd_language(const char* code){pd_ds::assist::french=code&&!std::strncmp(code,"fr",2);}
+RETRO_API int retro_pd_assist(char* out,int cap){
+  using namespace pd_ds;
+  using namespace pd_ds::assist;
+  if(!out||cap<=0)return -1;
+  if(!nds||companionGame==DsGame::Unsupported){out[0]=0;return 0;}
+  // Its own read: the companion's snapshot is only kept fresh while the HUD shows.
+  DsCompanion fresh=ds_read_companion(nds->bus.main_ram.get(),nds->bus.main_ram_size(),companionGame);
+  const auto& s=fresh.valid?fresh:snapshot;
+  if(!s.valid){out[0]=0;return 0;}
+  Out b{out,cap};
+  b.raw("{\"game\":");b.str("DS");
+  b.raw(",\"place\":");b.str(ds_place(s.map,companionGame));
+  b.fmt(",\"money\":%d,\"inBattle\":false,\"team\":[",s.money);
+  for(size_t i=0;i<s.party.size()&&i<6;++i){
+    const auto& m=s.party[i];
+    if(i)b.raw(",");
+    b.fmt("{\"species\":%d,\"national\":%d,\"name\":",m.species,m.species);b.str(m.egg?(french?"Œuf":"Egg"):species(m.species));
+    b.raw(",\"nickname\":");b.str(m.egg?(french?"Œuf":"Egg"):m.nickname.empty()?species(m.species):m.nickname.c_str());
+    b.fmt(",\"level\":%d,\"hp\":%d,\"maxHp\":%d,\"status\":",m.level,m.hp,m.maxHp);b.str(status(m));
+    b.fmt(",\"shiny\":false,\"egg\":%s,\"gender\":%d",m.egg?"true":"false",m.gender);
+    if(m.heldItem>0){b.raw(",\"item\":");b.str(item(m.heldItem));}
+    b.raw(",\"moves\":[");
+    for(int k=0,first=1;k<4;++k){
+      if(m.moves[k]<=0)continue;
+      if(!first)b.raw(",");first=0;
+      b.raw("{\"name\":");b.str(move(m.moves[k]));b.fmt(",\"pp\":%d}",m.pp[k]);
+    }
+    b.raw("]");
+    if(!m.egg){
+      b.fmt(",\"ivs\":[%d,%d,%d,%d,%d,%d]",m.ivs[0],m.ivs[1],m.ivs[2],m.ivs[3],m.ivs[4],m.ivs[5]);
+      b.fmt(",\"evs\":[%d,%d,%d,%d,%d,%d]",m.evs[0],m.evs[1],m.evs[2],m.evs[3],m.evs[4],m.evs[5]);
+      b.fmt(",\"stats\":[%d,%d,%d,%d,%d,%d]",m.stats[0],m.stats[1],m.stats[2],m.stats[3],m.stats[4],m.stats[5]);
+      const int n=m.nature;
+      b.raw(",\"nature\":");b.str(nature(n));
+      const bool neutral=n<0||n>=25||n/5==n%5;
+      b.fmt(",\"natureUp\":%d,\"natureDown\":%d",neutral?-1:1+n/5,neutral?-1:1+n%5);
+      b.raw(",\"hiddenPower\":");b.str(hidden_power(m));
+    }
+    b.raw("}");
+  }
+  b.raw("],\"wild\":[");
+  const auto here=ds_guide_here(s,soulSilver);
+  int open=-1;
+  for(int i=0;i<here.count;++i){
+    const auto& e=here.entries[i];
+    if(e.method!=open){
+      if(open>=0)b.raw("]}");
+      if(open>=0)b.raw(",");
+      b.fmt("{\"methodId\":%d,\"method\":",100+e.method);b.str(method(e.method));b.raw(",\"mons\":[");
+      open=e.method;
+    }else b.raw(",");
+    const bool caught=e.species<s.dexCaught.size()&&s.dexCaught[e.species];
+    b.fmt("{\"species\":%d,\"national\":%d,\"name\":",e.species,e.species);b.str(species(e.species));
+    b.fmt(",\"minLevel\":%d,\"maxLevel\":%d,\"percent\":%d,\"caught\":%s}",e.low,e.high,e.chance,caught?"true":"false");
+  }
+  if(open>=0)b.raw("]}");
+  b.raw("]}");
+  if(b.n<cap)out[b.n]=0;else out[cap-1]=0;
+  return b.n;
+}
 RETRO_API void retro_pd_ambience(int dsWeather,int){pd_ds::sky::dsWeather=dsWeather!=0;}
 RETRO_API int retro_pd_ff_audio(int16_t* out,int maxFrames){
   return pd_ds::ffs::on?pd_ds::ffs::audio(out,maxFrames):0;

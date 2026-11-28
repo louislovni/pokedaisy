@@ -184,6 +184,7 @@ struct assist_wild {
 };
 struct assist_method {
   int id, count;
+  char name[40]; // the core's own name (a DS game's methods: ids 100 and up)
   struct assist_wild mons[16];
 };
 static struct {
@@ -248,6 +249,7 @@ static bool assist_parse(const char *json) {
   for (int c = wild >= 0 ? ajNodes[wild].child : -1; c >= 0 && assist.methodCount < 8; c = ajNodes[c].next) {
     struct assist_method *m = &assist.methods[assist.methodCount++];
     m->id = aj_int(c, "methodId", -1);
+    aj_copy(c, "method", m->name, sizeof m->name);
     int mons = aj_get(c, "mons");
     for (int w = mons >= 0 ? ajNodes[mons].child : -1; w >= 0 && m->count < 16; w = ajNodes[w].next) {
       struct assist_wild *x = &m->mons[m->count++];
@@ -277,7 +279,10 @@ static void assist_refresh(void) {
 }
 
 /* ---- drawing ---- */
-static const char *assist_method_name(int id) {
+static const char *assist_method_name(const struct assist_method *m) {
+  int id = m->id;
+  if (id >= 100)
+    return m->name[0] ? m->name : "AUTRE";
   static const char *const N[8] = {"HERBES / GROTTE", "SURF", "ÉCLATE-ROC", "CANNE", "SUPER CANNE", "MÉGA CANNE",
                                    "COUP D'BOULE", "ARBRES RARES"};
   return id >= 0 && id < 8 ? N[id] : "AUTRE";
@@ -492,7 +497,7 @@ static void assist_page_draw(struct pd_canvas *c) {
         continue;
       int ry = by + r * lineH;
       if (i < 0) {
-        ASSIST_MINI(c, x + 2, ry + 2, assist_method_name(m->id), 0xE8B04A);
+        ASSIST_MINI(c, x + 2, ry + 2, assist_method_name(m), 0xE8B04A);
         continue;
       }
       const struct assist_wild *wm = &m->mons[i];

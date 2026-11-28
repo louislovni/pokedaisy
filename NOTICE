@@ -117,6 +117,8 @@ The app shows every license below in full under Settings > LICENSES.
   again to the site's characters by website/scripts/gen_site_ko_font.py.
 - PokeAPI (https://pokeapi.co), BSD 3-Clause: the National Dex species list
   (third_party/licenses/PokeAPI-BSD-3-Clause.txt).
+- PKHeX (https://github.com/kwsch/PKHeX), GPL 3.0: the French names of the DS games' species, moves and
+  items in linux/libretro-ds/assist_fr_gen.h (Capsule's assistant).
 - AndroidX, Jetpack Compose, Kotlin, kotlinx.coroutines and Apache Commons
   Compress (with Commons IO, Codec and Lang), Apache License 2.0
   (third_party/licenses/Apache-2.0.txt; their NOTICE files in
