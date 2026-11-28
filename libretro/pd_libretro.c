@@ -1,4 +1,5 @@
 #include <stdarg.h>
+#include <strings.h>
 /* PokeDaisy as a libretro core: mGBA's own libretro core (MPL-2.0, third_party/mgba, included below
  * unchanged) with the companion layered over it. GPL-3.0, see ../NOTICE.
  *

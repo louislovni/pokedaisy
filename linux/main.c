@@ -12,6 +12,9 @@
 #include "pd_tr.h"
 #include "pd_style.h"
 #include "pk_patch.h"
+#ifdef POCKET_PURE
+#include "capsule_assist.h" // Capsule's companion (ASSISTANT): team, IVs / EVs, the place's wild Pokemon
+#endif
 #ifdef CAPSULE_COOP
 #include "capsule_coop.h" // Capsule's co-op (JOUER A DEUX): its Windows build only
 #endif
@@ -116,6 +119,7 @@ enum {
   RWKEY,
   SAVEKEY,
   LOADKEY,
+  ASSISTKEY, // the keyboard's own (Capsule's build): the ASSISTANT page
   NKEYS
 };
 static SDL_GameController *controller;
@@ -157,6 +161,9 @@ static struct kb_bind kbBinds[] = {
     {SAVEKEY, SDLK_F2, SDLK_F2, "save", "SAVE STATE"},
     {LOADKEY, SDLK_F4, SDLK_F4, "load", "LOAD STATE"},
     {MENU, SDLK_ESCAPE, SDLK_ESCAPE, "menu", "PC MENU"},
+#ifdef POCKET_PURE
+    {ASSISTKEY, SDLK_c, SDLK_c, "assistant", "ASSISTANT"},
+#endif
 };
 #define KB_BINDS ((int)(sizeof kbBinds / sizeof kbBinds[0]))
 static int kbCapture = -1;   // the KEYS page's row waiting for a key (a kbBinds index), -1 none
@@ -505,7 +512,8 @@ static struct {
   bool follower;      // FOLLOWER (Capsule's build): the party's lead walks behind, HeartGold / SoulSilver's own sprite
   bool dynWeather;    // DYNAMIC WEATHER (Capsule's build): rain, storms, a winter's snow come and go on fine days
   bool nature;        // NATURE (Capsule's build): fireflies, shooting stars, morning mist, the rain and thunder heard
-} hostSet = {0, false, false, false, {R2, L2, -1, -1}, {R2, L2, -1, -1}, SELECT, true, 0, true, true, true, 1, true, true, true};
+  bool teamStrip;     // TEAM ON SCREEN (Capsule's build, capsule_assist.h): the team in small at the top left
+} hostSet = {0, false, false, false, {R2, L2, -1, -1}, {R2, L2, -1, -1}, SELECT, true, 0, true, true, true, 1, true, true, true, true};
 static char hostIni[PATH_MAX];
 /* A DS game's L2 / R2 are its companion and screen buttons: with no modifier held for them, its FAST FORWARD and REWIND
  * go back to the stick clicks (R3 / L3), and come back to R2 / L2 when a modifier is picked again. */
@@ -560,6 +568,8 @@ static void host_load(void) {
       hostSet.seasons = v >= 0 && v <= 8 ? v : 1;
     if (sscanf(line, "swap_ab=%d", &v) == 1)
       hostSet.swapAB = v != 0;
+    if (sscanf(line, "team_strip=%d", &v) == 1)
+      hostSet.teamStrip = v != 0;
     for (int i = 0; i < KB_BINDS; i++) { // kb_<id>=<SDL key name> (the KEYS page)
       char key[24], name[64];
       snprintf(key, sizeof key, "kb_%s=%%63[^\n]", kbBinds[i].id);
@@ -605,6 +615,7 @@ static void host_save(void) {
   fprintf(f, "look=%d\nweather_fx=%d\nbattle_sprites=%d\nds_weather=%d\nseasons=%d\nfollower=%d\ndyn_weather=%d\nnature=%d\n",
           hostSet.look, hostSet.weatherFx, hostSet.battleSprites, hostSet.dsWeather, hostSet.seasons, hostSet.follower,
           hostSet.dynWeather, hostSet.nature);
+  fprintf(f, "team_strip=%d\n", hostSet.teamStrip);
   for (int i = 0; i < KB_BINDS; i++)
     if (kbBinds[i].key != kbBinds[i].def)
       fprintf(f, "kb_%s=%s\n", kbBinds[i].id, SDL_GetKeyName(kbBinds[i].key));
@@ -879,6 +890,10 @@ static bool core_open(const char *path) {
   SYM(get_memory_data, "retro_get_memory_data")
   SYM(get_memory_size, "retro_get_memory_size")
 #undef SYM
+#ifdef POCKET_PURE
+  *(void **)&assistFn = dlsym(core.dl, "retro_pd_assist"); // optional: the GBA core's companion data
+  assist.valid = false;
+#endif
   return true;
 }
 
@@ -1181,6 +1196,7 @@ static void render_lcd(void) {
     SDL_RenderCopy(renderer, lcdTexture, NULL, NULL);
 }
 static double presentMs;
+static bool assistShown; // the ASSISTANT page is up (it takes the whole overlay)
 static void present_game(const struct pd_menu *menu) {
   int ow = W, oh = H;
   SDL_GetRendererOutputSize(renderer, &ow, &oh);
@@ -1207,13 +1223,23 @@ static void present_game(const struct pd_menu *menu) {
   render_lcd();
   bool any = false;
   overlay_begin();
-  if (menu) {
+  bool opaque = false;
+#ifdef POCKET_PURE
+  if (assistShown) {
+    assist_page_draw(&overlay);
+    any = opaque = true;
+  } else if (!menu && hostSet.teamStrip && assist.valid && assist.teamCount) {
+    assist_strip_draw(&overlay);
+    any = true;
+  }
+#endif
+  if (menu && !opaque) {
     pd_menu_draw((struct pd_menu *)menu, &overlay);
     any = true;
   }
   any |= overlay_notice();
   if (any)
-    overlay_draw(false);
+    overlay_draw(opaque);
   uint64_t t = SDL_GetPerformanceCounter();
   SDL_RenderPresent(renderer);
   presentMs += (double)(SDL_GetPerformanceCounter() - t) * 1000.0 / SDL_GetPerformanceFrequency();
@@ -1642,7 +1668,7 @@ extern int pd_ds_run(const char *, const char *, int, const char *, SDL_Renderer
 static bool ds_running(void) { return running != 0; }
 #endif
 // The host menu's rows, top to bottom (fast-forward is the FAST FORWARD hotkey's, held).
-enum { M_RESUME, M_SAVE, M_LOAD, M_HISTORY, M_COOP, M_KEYS, M_HOTKEYS, M_REWIND, M_FFSPEED, M_LOOK, M_AMBIENCE, M_SPRITES,
+enum { M_RESUME, M_ASSIST, M_TEAMSTRIP, M_SAVE, M_LOAD, M_HISTORY, M_COOP, M_KEYS, M_HOTKEYS, M_REWIND, M_FFSPEED, M_LOOK, M_AMBIENCE, M_SPRITES,
        M_LCD, M_FRAME, M_SWAP, M_QUIT,
        // AMBIANCE's page (Capsule's build): its own rows, not the main list's
        M_WEATHER, M_DYNWEATHER, M_DSWEATHER, M_NATURE, M_SEASONS, M_FOLLOWER, M_COUNT };
@@ -1963,6 +1989,12 @@ static void run_game(const char *path, int maxFrames, const char *shot, bool fro
   static const char *rowPtrs[M_COUNT], *hkPtrs[HK_ACTIONS + 1];
   static const char *const hkNames[HK_ACTIONS] = {"FAST FORWARD", "REWIND", "SAVE STATE", "LOAD STATE"};
   bool hkPage = false, histPage = false, coopPage = false, kbPage = false, ambPage = false;
+  bool assistPage = false, assistFromKey = false; // ASSISTANT (Capsule's build): opened by its key, B goes back to the game
+#ifdef POCKET_PURE
+  unsigned assistTick = 0;
+  assist.valid = false;
+  memset(&assistView, 0, sizeof assistView);
+#endif
   struct pd_menu ambMenu;
   const char *ambPtrs[6];
   struct pd_menu histMenu, coopMenu, kbMenu;
@@ -2014,6 +2046,13 @@ static void run_game(const char *path, int maxFrames, const char *shot, bool fro
       snprintf(rows[M_FFSPEED], 40, "%s  %s", pd_tr("FF SPEED"), pd_tr("MAX"));
 #define ONOFF(b) pd_tr((b) ? "ON" : "OFF")
     snprintf(rows[M_REWIND], 40, "%s  %s", pd_tr("REWIND"), ONOFF(hostSet.rewind));
+    snprintf(rows[M_ASSIST], 40, "%s", pd_tr("ASSISTANT"));
+    snprintf(rows[M_TEAMSTRIP], 40, "%s  %s", pd_tr("TEAM ON SCREEN"), ONOFF(hostSet.teamStrip));
+#ifdef POCKET_PURE
+    const bool assistRow = assistFn && assist.valid;
+#else
+    const bool assistRow = false;
+#endif
     snprintf(rows[M_LCD], 40, "%s  %s", pd_tr("LCD FILTER"), ONOFF(hostSet.lcd));
     snprintf(rows[M_FRAME], 40, "%s  %s", pd_tr("CAPSULE FRAME"), ONOFF(hostSet.capsuleFrame));
 #ifdef POCKET_PURE
@@ -2054,6 +2093,8 @@ static void run_game(const char *path, int maxFrames, const char *shot, bool fro
         continue;
       if (i == M_COOP && !coopRow)
         continue;
+      if ((i == M_ASSIST || i == M_TEAMSTRIP) && !assistRow)
+        continue;
       rowPtrs[menuRows] = rows[i];
       menuMap[menuRows++] = i;
     }
@@ -2084,7 +2125,7 @@ static void run_game(const char *path, int maxFrames, const char *shot, bool fro
       if (coopPage)
         capsule_coop_page_left();
 #endif
-      hkPage = histPage = coopPage = kbPage = ambPage = false;
+      hkPage = histPage = coopPage = kbPage = ambPage = assistPage = false;
       kbCapture = -1;
       confirming = 0;
       capturing = -1;
@@ -2107,6 +2148,22 @@ static void run_game(const char *path, int maxFrames, const char *shot, bool fro
       }
       menuConsumed |= held;
     }
+#ifdef POCKET_PURE
+    if (down(ASSISTKEY) && assistRow) { // C: the ASSISTANT page, over the game (again: closed)
+      if (menuOpen && assistPage) {
+        menuOpen = assistPage = false;
+      } else {
+        menuOpen = assistPage = assistFromKey = true;
+        hkPage = histPage = coopPage = kbPage = ambPage = false;
+        confirming = 0;
+        capturing = -1;
+        pd_menu_init(&menu, "POKEDAISY", rowPtrs, menuRows);
+        menu.overlay = true;
+        assist_refresh();
+      }
+      menuConsumed |= held;
+    }
+#endif
     unsigned hkFired = 0, hkOn = 0;
     hotkeyMask = 0;
     unsigned modifier = hostSet.modifier < 0 ? 0 : 1u << hostSet.modifier;
@@ -2222,6 +2279,14 @@ static void run_game(const char *path, int maxFrames, const char *shot, bool fro
           coopMenu.selected = coopMenu.count - 1;
       }
 #endif
+#ifdef POCKET_PURE
+    } else if (menuOpen && assistPage) {
+      if (!assist_input(down(UP), down(DOWN), down(LEFT) || down(L), down(RIGHT) || down(R), down(B))) {
+        assistPage = false;
+        if (assistFromKey)
+          menuOpen = false;
+      }
+#endif
     } else if (menuOpen && kbPage) {
       if (!kb_page(&kbMenu))
         kbPage = false;
@@ -2316,6 +2381,17 @@ static void run_game(const char *path, int maxFrames, const char *shot, bool fro
           pd_menu_init(&confirmMenu, "LOAD THE STATE?", confirmRows, 2);
           confirmMenu.overlay = true;
           break;
+#ifdef POCKET_PURE
+        case M_ASSIST:
+          assistPage = true;
+          assistFromKey = false;
+          assist_refresh();
+          break;
+        case M_TEAMSTRIP:
+          hostSet.teamStrip = !hostSet.teamStrip;
+          host_save();
+          break;
+#endif
         case M_FFSPEED:
           hostSet.ffSpeed = hostSet.ffSpeed == 0 ? 2 : hostSet.ffSpeed >= 8 ? 0 : hostSet.ffSpeed + 1;
           host_save();
@@ -2395,6 +2471,7 @@ static void run_game(const char *path, int maxFrames, const char *shot, bool fro
         }
       }
     }
+    assistShown = menuOpen && assistPage;
     if (menuFrame) {
       muted = true;
       gameKeys = 0;
@@ -2410,6 +2487,10 @@ static void run_game(const char *path, int maxFrames, const char *shot, bool fro
       continue;
     }
     muted = false;
+#ifdef POCKET_PURE
+    if (assistFn && ++assistTick % 30 == 0) // the companion's data, twice a second
+      assist_refresh();
+#endif
     bool rewinding = (hkOn & (1u << HK_REWIND)) && hostSet.rewind;
     bool ff = !rewinding && (hkOn & (1u << HK_FF));
     int runs = 1;

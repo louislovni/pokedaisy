@@ -50,6 +50,22 @@ static void ab_ints(struct assist_buf *b, const char *key, const int *v, int n) 
   ab_raw(b, "]");
 }
 
+/* A type's name in the player's language (Hidden Power's): the companion's tables say "SOMBRE" where the games say
+ * "TÉNÈBRES", so the French is this list's. */
+static const char *assist_type(const char *en) {
+  static const char *const EN[18] = {"Normal", "Fighting", "Flying", "Poison", "Ground", "Rock", "Bug", "Ghost", "Steel",
+                                     "Fire", "Water", "Grass", "Electric", "Psychic", "Ice", "Dragon", "Dark", "Fairy"};
+  static const char *const FR[18] = {"Normal", "Combat", "Vol", "Poison", "Sol", "Roche", "Insecte", "Spectre", "Acier",
+                                     "Feu", "Eau", "Plante", "Électrik", "Psy", "Glace", "Dragon", "Ténèbres", "Fée"};
+  const char *lang = pd_tr_language();
+  if (!en || !lang || strcmp(lang, "fr"))
+    return en ? en : "";
+  for (int i = 0; i < 18; i++)
+    if (!strcasecmp(en, EN[i]))
+      return FR[i];
+  return en;
+}
+
 static const char *assist_nature(int nature) {
   static const char *const FR[25] = {"Hardi", "Solo", "Brave", "Rigide", "Mauvais", "Assuré", "Docile", "Relax",
                                      "Malin", "Lâche", "Timide", "Pressé", "Sérieux", "Jovial", "Naïf", "Modeste",
@@ -106,7 +122,7 @@ static void assist_mon(struct assist_buf *b, const struct pd_mon *m) {
     }
     if (st->hasHiddenPower && st->hiddenPowerPower > 0) {
       ab_raw(b, ",\"hiddenPower\":");
-      ab_str(b, pd_type_name(&game, st->hiddenPowerType));
+      ab_str(b, assist_type(pd_type_name(&game, st->hiddenPowerType)));
     }
   }
   ab_raw(b, "}");
