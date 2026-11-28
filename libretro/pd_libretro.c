@@ -2786,6 +2786,14 @@ static void bs_after_run(void) {
     }
     uint8_t type[4] = {0};
     pd_lr_read_memory(core, game.cfg->battleTypeFlags, type, 4);
+    // A link battle (a joined co-op battle: four battlers, two trainers' back pictures) keeps the game's own pictures, the
+    // same on both players' screens.
+    if (type[0] & 0x02) {
+      for (int b = 0; b < 4; b++)
+        bsMon[b].on = false;
+      pk_wide_battle_hide(tiles, centres, 0);
+      return;
+    }
     // A battle opens with the trainer's back picture on the player's side, the foe's picture (other anims) facing it -
     // once both are up (FireRed's first frames hold two placeholder sprites with the same anims).
     if (!bsWasInBattle && count >= 2 && anims[0] && anims[1] && anims[0] != anims[1] && (anims[0] >> 24) == 0x08) {

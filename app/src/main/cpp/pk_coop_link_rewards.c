@@ -58,6 +58,7 @@ static const struct { const char* name; uint32_t addr, crc; } sRwCrcs[] = {
     RW_FN(GetItemHoldEffect), RW_FN(GetMonData), RW_FN(BtlController_EmitOneReturnValue), RW_FN(BtlController_EmitTwoReturnValues),
     RW_FN(Cmd_handleballthrow), RW_FN(Cmd_drawlvlupbox), RW_FN(ItemUseInBattle_PPRecovery),
     RW_FN(RemoveBagItem), RW_FN(DisplayItemMessage), RW_FN(CloseItemMessage), RW_FN(GetPartyIdFromBattleSlot),
+    RW_FN(PlayerHandleBallThrowAnim), RW_FN(GetBattlerAtPosition), RW_FN(InitAndLaunchSpecialAnimation),
 #undef RW_FN
 };
 
@@ -99,10 +100,11 @@ static const struct rw_patch sRwPatches[] = {
     RW_HEAD(CompleteWhenChoseItem),
     RW_HEAD(Cmd_trysetcaughtmondexflags),
     RW_HEAD(Cmd_givecaughtmon),
+    RW_HEAD(PlayerHandleBallThrowAnim),   // the ball aimed at the foe still standing (scripts/coop_link_emerald.s)
 };
 #define RW_PATCH_COUNT ((int) (sizeof(sRwPatches) / sizeof(sRwPatches[0])))
-#define RW_HEAD_FIRST 13   // the first head patch's index in sRwPatches (the last 8 entries: four functions of two halves)
-_Static_assert(RW_PATCH_COUNT == RW_HEAD_FIRST + 8, "sRwPatches: the head patches are the last four functions");
+#define RW_HEAD_FIRST 13   // the first head patch's index in sRwPatches (the last 10 entries: five functions of two halves)
+_Static_assert(RW_PATCH_COUNT == RW_HEAD_FIRST + 10, "sRwPatches: the head patches are the last five functions");
 
 static uint32_t rw_crc32(const uint8_t* p, int len) {
     uint32_t c = 0xFFFFFFFFu;

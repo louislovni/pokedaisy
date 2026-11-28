@@ -57,7 +57,9 @@ LINK_HOOKS = [("SendBlock", "SENDBLOCK"), ("IsLinkTaskFinished", "ISLINKTASKFINI
               ("FindLinkBattleMaster", "FINDLINKBATTLEMASTER"),   # task 3
               # task 4 (pk_coop_link_rewards.c's own head patches)
               ("ItemUseInBattle_PokeBall", "BALL"), ("CompleteWhenChoseItem", "CHOSE_ITEM"),
-              ("Cmd_trysetcaughtmondexflags", "CATCH_DEX"), ("Cmd_givecaughtmon", "CATCH_GIVE")]
+              ("Cmd_trysetcaughtmondexflags", "CATCH_DEX"), ("Cmd_givecaughtmon", "CATCH_GIVE"),
+              # the player's ball animation aimed at the foe still standing (a joined wild battle's two foes)
+              ("PlayerHandleBallThrowAnim", "PLAYER_BALL_ANIM")]
 RETAIL_SHA1 = "f3ae088181bf583e55daf962a92bb46f4f1d07b7"
 ROM_BASE = 0x08000000
 CRC_BYTES = 32
@@ -178,14 +180,18 @@ FUNCTIONS = [
     ("ScriptContext_Init", "ScriptContext_Init"),
     ("UnlockPlayerFieldControls", "UnlockPlayerFieldControls"),
     ("ScriptUnfreezeObjectEvents", "ScriptUnfreezeObjectEvents"),
+    # the ball's animation (link_entry_PLAYER_BALL_ANIM): replaced, and what its copy calls
+    ("PlayerHandleBallThrowAnim", "PlayerHandleBallThrowAnim"),
+    ("GetBattlerAtPosition", "GetBattlerAtPosition"),
+    ("InitAndLaunchSpecialAnimation", "InitAndLaunchSpecialAnimation"),
 ]
 # Symbols the build has twice (two controllers' static handlers of one name): the lowest address is the player's.
-LOWEST_SYMBOLS = ["HandleInputChooseAction"]
+LOWEST_SYMBOLS = ["HandleInputChooseAction", "CompleteOnSpecialAnimDone"]
 ROM_DATA = ["gBattleScriptingCommandsTable", "gItems", "gWildMonHeaders", "gTrainers",
             "gSpeciesInfo", "gBattleMoves", "gTrainerMoneyTable",
             # task 4
             "gExperienceTables", "sTurnActionsFuncsTable", "gText_BoxFull", "gCaughtMonStringIds"]
-RAM = ["gMain", "gTasks", "gBattleTypeFlags", "gPlayerParty", "gPlayerPartyCount", "gEnemyParty",
+RAM = ["gBattleSpritesDataPtr", "gDoingBattleAnim", "gMain", "gTasks", "gBattleTypeFlags", "gPlayerParty", "gPlayerPartyCount", "gEnemyParty",
        "gBattleOutcome", "gLeveledUpInBattle", "gBattlerAttacker", "gBattlerTarget", "gActiveBattler", "gBattleBufferA",
        "gBattleMons", "gBattlerPartyIndexes", "gAbsentBattlerFlags", "gBattleStruct", "gExpShareExp",
        "gPlayerAvatar",
@@ -287,6 +293,9 @@ OFFSETS = [
     ("OFF_SB1_BAG_START", "offsetof(struct SaveBlock1, bagPocket_Items)"),
     ("OFF_SB1_BAG_END", "offsetof(struct SaveBlock1, bagPocket_Berries) + sizeof(((struct SaveBlock1 *)0)->bagPocket_Berries)"),
     ("OFF_SB2_ENCRYPTION_KEY", "offsetof(struct SaveBlock2, encryptionKey)"),
+    # the ball's animation
+    ("OFF_SPRITES_ANIMATION_DATA", "offsetof(struct BattleSpriteData, animationData)"),
+    ("OFF_ANIM_BALL_THROW_CASE_ID", "offsetof(struct BattleAnimationInfo, ballThrowCaseId)"),
 ]
 CONSTANTS = ["B_COMM_TO_ENGINE", "B_ACTION_EXEC_SCRIPT", "B_POSITION_PLAYER_RIGHT", "PLAYER_NAME_LENGTH", "PARTY_SIZE", "BATTLE_TYPE_DOUBLE", "BATTLE_TYPE_TRAINER", "BATTLE_TYPE_MULTI",
              "BATTLE_TYPE_TWO_OPPONENTS", "BATTLE_TYPE_INGAME_PARTNER",
@@ -294,6 +303,7 @@ CONSTANTS = ["B_COMM_TO_ENGINE", "B_ACTION_EXEC_SCRIPT", "B_POSITION_PLAYER_RIGH
              # EXP, the bag and catching (the rewards)
              "ITEM_ENIGMA_BERRY", "HOLD_EFFECT_EXP_SHARE", "MON_DATA_SPECIES", "MON_DATA_HP", "MON_DATA_HELD_ITEM", "MON_DATA_EXP",
              "FONT_NORMAL", "LAST_BALL", "ITEMS_COUNT",
+             "B_POSITION_OPPONENT_LEFT", "B_POSITION_OPPONENT_RIGHT", "B_ANIM_BALL_THROW", "ITEM_POKE_BALL",
              # Plan 6 (link battles)
              "MAX_LINK_PLAYERS", "BLOCK_BUFFER_SIZE", "LINKTYPE_BATTLE", "VERSION_EMERALD", "LANGUAGE_ENGLISH",
              "BATTLE_TYPE_LINK", "BATTLE_TYPE_IS_MASTER", "BATTLE_TYPE_LINK_IN_BATTLE", "BATTLE_TYPE_BATTLE_TOWER",
@@ -313,7 +323,8 @@ CONSTANTS = ["B_COMM_TO_ENGINE", "B_ACTION_EXEC_SCRIPT", "B_POSITION_PLAYER_RIGH
 PROBE_HEADERS = ["global.h", "task.h", "battle.h", "battle_controllers.h", "data.h", "item.h", "sprite.h", "pokemon.h",
                  "constants/trainers.h", "constants/opponents.h", "constants/party_menu.h", "constants/items.h",
                  "constants/hold_effects.h", "constants/battle_string_ids.h", "wild_encounter.h", "text.h",
-                 "constants/battle_script_commands.h", "battle_interface.h", "battle_main.h", "main.h", "link.h", "window.h", "party_menu.h"]
+                 "constants/battle_script_commands.h", "battle_interface.h", "battle_main.h", "main.h", "link.h", "window.h", "party_menu.h",
+                 "constants/battle_anim.h"]
 
 
 # task 3: the escape's end (our RAN_FINISH stub reads these)

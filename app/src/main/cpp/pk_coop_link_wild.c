@@ -27,6 +27,8 @@
 #define LW_WILD_AREA_LAND  0u   // enum in src/wild_encounter.c (private): WILD_AREA_LAND / WATER
 #define LW_WILD_AREA_WATER 1u
 #define LW_HEADER_NONE     0xFFFFu   // GetCurrentMapWildMonHeaderId's HEADER_NONE
+// Where BufferStringBattle's literal pool is looked for (English 0x0814E624, French 0x0814E280: inside 4 KB from here).
+#define COOP_EM_BufferStringBattle_POOL_FROM 0x0814E000u
 
 // The stub's "the end was sent" byte (scripts/coop_link_emerald.s, link_ransent) sits in the bridge's header, past struct pk_coop_link_ram.
 _Static_assert(COOP_EM_ASM_LINK_RANSENT == 0x3F, "coop_link_emerald.s: ransent");
@@ -54,9 +56,105 @@ static const struct { uint32_t addr, expect, value; int len; } sLwPatches[] = {
 // Another option's patch on the same bytes is a refusal (taking ours out by range would take theirs out).
 uint32_t pk_coop_link_wild_failed_at;   // the patch address the last wild_patches_in stopped at (0 = none)
 
+// The battle's end text: a link multi battle won prints sText_TwoInGameTrainersDefeated ("{B_TRAINER1_CLASS} {B_TRAINER1_NAME}
+// and {B_TRAINER2_CLASS} {B_TRAINER2_NAME} were defeated!" - the Frontier trainers the bridge names, a HIKER), which a joined
+// wild battle has no business saying: BufferStringBattle's literal for it points at that text's own end (nothing to print). Found
+// by the text's shape (its two trainer pairs) in the function's pool, so every language's cart; none found = left as it is.
+static uint32_t sLwEndTextLiteral, sLwEndTextWas;
+
+static void lw_end_text_in(struct mCore* core) {
+    sLwEndTextLiteral = 0;
+    for (uint32_t at = COOP_EM_BufferStringBattle_POOL_FROM; at < COOP_EM_BufferStringBattle_POOL_FROM + 0x1000u; at += 4) {
+        uint32_t str = (uint32_t) core->busRead32(core, at);
+        if (str < 0x08000000u || str >= 0x0A000000u) {
+            continue;
+        }
+        static const uint8_t head[6] = {0xFD, 0x1C, 0x00, 0xFD, 0x1D, 0x00};
+        int ok = 1;
+        for (int i = 0; i < 6 && ok; i++) {
+            ok = core->busRead8(core, str + (uint32_t) i) == head[i];
+        }
+        uint32_t end = 0, second = 0;
+        for (uint32_t i = 6; ok && i < 96 && !end; i++) {
+            uint8_t c = (uint8_t) core->busRead8(core, str + i);
+            if (c == 0xFD && core->busRead8(core, str + i + 1) == 0x2E) {
+                second = 1;
+            }
+            if (c == 0xFF) {
+                end = str + i;
+            }
+        }
+        if (!ok || !second || !end) {
+            continue;
+        }
+        uint8_t expect[4], value[4];
+        for (int b = 0; b < 4; b++) {
+            expect[b] = (uint8_t) (str >> (8 * b));
+            value[b] = (uint8_t) (end >> (8 * b));
+        }
+        if (!pk_cheats_patch_overlaps(at, 4) && pk_cheats_patch(core, at, expect, 4, at, value, 4)) {
+            sLwEndTextLiteral = at;
+            sLwEndTextWas = str;
+        }
+        return;
+    }
+}
+
+static void lw_end_text_out(struct mCore* core) {
+    if (sLwEndTextLiteral) {
+        pk_cheats_unpatch_range(core, sLwEndTextLiteral, 4);
+        sLwEndTextLiteral = 0;
+    }
+}
+
+// BattleScript_LinkBattleWonOrLost jumps to the tower-link ending when BATTLE_TYPE_BATTLE_TOWER is set, and that ending slides
+// in the two "trainers" a joined wild battle never had (the first is drawn as a Hiker). Point that jump at the plain link ending
+// right after it (the empty end text, then endlinkbattle). Found by its bytes so EN and FR both work.
+static uint32_t sLwEndScriptPtr;
+
+static void lw_end_script_in(struct mCore* core) {
+    static const uint8_t pre[10] = {0x2B, 0x04, 0xEC, 0x2F, 0x02, 0x02, 0x00, 0x01, 0x00, 0x00};
+    static const uint8_t post[16] = {0x10, 0x05, 0x00, 0x12, 0x40, 0x00, 0x2B, 0x04, 0xEC, 0x2F, 0x02, 0x02, 0x00, 0x00, 0x00, 0x01};
+    sLwEndScriptPtr = 0;
+    for (uint32_t at = 0x082D0000u; at < 0x08300000u; at++) {
+        if (core->busRead8(core, at) != 0x2B) {
+            continue;
+        }
+        int ok = 1;
+        for (int i = 1; i < 10 && ok; i++) {
+            ok = core->busRead8(core, at + (uint32_t) i) == pre[i];
+        }
+        for (int i = 0; i < 16 && ok; i++) {
+            ok = core->busRead8(core, at + 14u + (uint32_t) i) == post[i];
+        }
+        if (!ok) {
+            continue;
+        }
+        uint8_t expect[4], value[4];
+        uint32_t next = at + 14u;
+        for (int b = 0; b < 4; b++) {
+            expect[b] = (uint8_t) core->busRead8(core, at + 10u + (uint32_t) b);
+            value[b] = (uint8_t) (next >> (8 * b));
+        }
+        if (!pk_cheats_patch_overlaps(at + 10u, 4) && pk_cheats_patch(core, at + 10u, expect, 4, at + 10u, value, 4)) {
+            sLwEndScriptPtr = at + 10u;
+        }
+        return;
+    }
+}
+
+static void lw_end_script_out(struct mCore* core) {
+    if (sLwEndScriptPtr) {
+        pk_cheats_unpatch_range(core, sLwEndScriptPtr, 4);
+        sLwEndScriptPtr = 0;
+    }
+}
+
 int pk_coop_link_wild_patches_in(struct mCore* core, int* in) {
     pk_coop_link_wild_failed_at = 0;
     *in = 0;
+    lw_end_text_in(core);
+    lw_end_script_in(core);
     for (int i = 0; i < LW_PATCH_COUNT; i++) {
         uint8_t expect[4], value[4];
         for (int b = 0; b < sLwPatches[i].len; b++) {
@@ -75,6 +173,8 @@ int pk_coop_link_wild_patches_in(struct mCore* core, int* in) {
 }
 
 void pk_coop_link_wild_patches_out(struct mCore* core, int* in) {
+    lw_end_text_out(core);
+    lw_end_script_out(core);
     for (int i = *in - 1; i >= 0; i--) {
         pk_cheats_unpatch_range(core, sLwPatches[i].addr, (uint32_t) sLwPatches[i].len);
     }

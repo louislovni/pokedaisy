@@ -1227,6 +1227,70 @@ link_script_end:
     .byte COOP_EM_B_SCR_OP_FINISHTURN
     .align 2
 
+@ PlayerHandleBallThrowAnim (replaced whole while a link battle runs): the game throws the ball at the battler at
+@ B_POSITION_OPPONENT_LEFT, which in a joined wild battle may be the foe that fainted (its sprite gone: the animation never
+@ ends and the game hangs, the other player waiting). Here the ball goes at the foe still standing (OPPONENT_LEFT's, else
+@ OPPONENT_RIGHT's: the parties' HP, which both games keep), with a ball's picture even on the game whose player didn't throw it
+@ (link_entry_BALLTHROW may send the animation to the thrower's side-mate). The rest is the game's own: the case id kept for the
+@ animation, the special animation launched, the controller waiting for it.
+    .align 1
+    .global link_entry_PLAYER_BALL_ANIM
+    .thumb_func
+link_entry_PLAYER_BALL_ANIM:
+    push {r4, r5, lr}
+    ldr r0, =COOP_EM_gActiveBattler
+    ldrb r4, [r0]                           @ r4 = the battler
+    ldr r0, =COOP_EM_gBattleBufferA
+    lsls r1, r4, #9                         @ its buffer (0x200 a battler)
+    adds r0, r0, r1
+    ldrb r1, [r0, #1]                       @ the throw's case id
+    ldr r0, =COOP_EM_gBattleSpritesDataPtr
+    ldr r0, [r0]
+    ldr r0, [r0, #COOP_EM_OFF_SPRITES_ANIMATION_DATA]
+    strb r1, [r0, #COOP_EM_OFF_ANIM_BALL_THROW_CASE_ID]
+    ldr r0, =COOP_EM_gLastUsedItem          @ a ball's picture (this game's player may not have thrown it)
+    ldrh r1, [r0]
+    cmp r1, #0
+    beq 3f
+    cmp r1, #COOP_EM_LAST_BALL
+    bls 4f
+3:  movs r1, #COOP_EM_ITEM_POKE_BALL
+    strh r1, [r0]
+4:  ldr r0, =COOP_EM_gDoingBattleAnim
+    movs r1, #1
+    strb r1, [r0]
+    movs r0, #COOP_EM_B_POSITION_OPPONENT_LEFT
+    ldr r3, =COOP_EM_GetBattlerAtPosition + 1
+    bl link_call_r3
+    movs r5, r0                             @ r5 = the target: OPPONENT_LEFT's battler...
+    ldr r1, =COOP_EM_gBattlerPartyIndexes
+    lsls r2, r5, #1
+    ldrh r2, [r1, r2]
+    movs r1, #COOP_EM_OFF_MON_SIZE
+    muls r2, r1
+    ldr r1, =COOP_EM_gEnemyParty + COOP_EM_OFF_MON_HP
+    ldrh r2, [r1, r2]
+    cmp r2, #0
+    bne 1f
+    movs r0, #COOP_EM_B_POSITION_OPPONENT_RIGHT   @ ...or OPPONENT_RIGHT's when that one is down
+    ldr r3, =COOP_EM_GetBattlerAtPosition + 1
+    bl link_call_r3
+    movs r5, r0
+1:  movs r0, r4
+    movs r1, r4
+    movs r2, r5
+    movs r3, #COOP_EM_B_ANIM_BALL_THROW
+    ldr r5, =COOP_EM_InitAndLaunchSpecialAnimation + 1
+    bl link_call_r5
+    ldr r0, =COOP_EM_gBattlerControllerFuncs
+    lsls r1, r4, #2
+    ldr r2, =COOP_EM_CompleteOnSpecialAnimDone + 1
+    str r2, [r0, r1]
+    pop {r4, r5}
+    pop {r0}
+    bx r0
+    .ltorg
+
 @ --- fix round 1 -------------------------------------------------------------------------------------------------------------
 @ Cmd_handleballthrow's table pointer: a ball goes at the one wild foe that is left, whichever slot it is in. The game aims it at
 @ BATTLE_OPPOSITE(gBattlerAttacker); with one foe down and the other the thrower's side-mate's opposite, the attacker is the
