@@ -289,6 +289,7 @@ static bool assist_parse(const char *json) {
  * player, read when the page opens. */
 static int (*assistFn)(char *, int);
 static int (*assistMapFn)(uint32_t *, int, int *, int *);
+static int (*assistReqFn)(int *, int *); /* what the core asks the page to open (retro_pd_assist_request) */
 static uint32_t assistMapPx[512 * 512];
 static int assistMapW, assistMapH; // 0: no map
 static char assistJson[64 * 1024];

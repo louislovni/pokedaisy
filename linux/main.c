@@ -893,6 +893,13 @@ static bool core_open(const char *path) {
 #ifdef POCKET_PURE
   *(void **)&assistFn = dlsym(core.dl, "retro_pd_assist"); // optional: the GBA / DS cores' companion data
   *(void **)&assistMapFn = dlsym(core.dl, "retro_pd_assist_map");
+  *(void **)&assistReqFn = dlsym(core.dl, "retro_pd_assist_request");
+  {
+    void (*off)(int);
+    *(void **)&off = dlsym(core.dl, "retro_pd_companion_off");
+    if (off)
+      off(1); /* Capsule's assistant in place of PokeDaisy's companion: X / the HUD ask for it */
+  }
   assist.valid = false;
 #endif
   return true;
@@ -2150,6 +2157,21 @@ static void run_game(const char *path, int maxFrames, const char *shot, bool fro
       menuConsumed |= held;
     }
 #ifdef POCKET_PURE
+    int reqTab = -1, reqSlot = 0;
+    if (assistReqFn && !menuOpen && assistReqFn(&reqTab, &reqSlot) && assistRow) {
+      // the core asks (X, a HUD part, the quick menu): the page on what was touched
+      menuOpen = assistPage = assistFromKey = true;
+      hkPage = histPage = coopPage = kbPage = ambPage = false;
+      confirming = 0;
+      capturing = -1;
+      pd_menu_init(&menu, "POKEDAISY", rowPtrs, menuRows);
+      menu.overlay = true;
+      assist_open();
+      assistView.tab = reqTab >= 0 && reqTab < 4 ? reqTab : 0;
+      if (reqTab == 0 && reqSlot >= 0 && reqSlot < assist.teamCount)
+        assistView.selected = reqSlot;
+      menuConsumed |= held;
+    }
     if (down(ASSISTKEY) && assistRow) { // C: the ASSISTANT page, over the game (again: closed)
       if (menuOpen && assistPage) {
         menuOpen = assistPage = false;

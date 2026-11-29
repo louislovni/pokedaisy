@@ -124,6 +124,15 @@ hud_hits hudLayerHits{};
 bool hudLayerValid=false;
 void clear_hud_focus(){hudHits.n=0;hudCursor=-1;hudConsumed=0;hudLayerValid=false;}
 bool supported=false, companion=false, quickOpen=false, swallowMenuInput=false;
+// Capsule: PokeDaisy's companion off (retro_pd_companion_off): what would open it asks the frontend for its own instead
+// (retro_pd_assist_request: tab 0 team + slot, 1 the place's wild Pokemon, 2 the bag, 3 the map).
+bool companionOff=false;
+int assistReqTab=-1, assistReqSlot=0;
+bool assist_instead(int tab,int slot){
+  if(!companionOff)return false;
+  assistReqTab=tab;assistReqSlot=slot;companion=false;
+  return true;
+}
 int quickSelected=0,companionHold=0;
 struct FlyDestination { int x,y; const char* name; int header=0; };
 enum class FlyStage { Idle, Menu, Party, Member, Move, Town, Release };
@@ -1513,6 +1522,10 @@ void hud_open_target(int id) {
   if(id==HUD_PC){open_pc();return;}
   refresh();
   if(!snapshot.valid)return;
+  if(id>=HUD_SLOT && id<HUD_SLOT+int(snapshot.party.size())){if(assist_instead(0,id-HUD_SLOT))return;}
+  else if(id==HUD_MAP || id==HUD_MAP_BUTTON){if(assist_instead(3,0))return;}
+  else if(id==HUD_WILD){if(assist_instead(1,0))return;}
+  else if(id==HUD_BALLS || id==HUD_REPEL || id==HUD_BAG){if(assist_instead(2,0))return;}
   shell.frame.overlay=PD_OVERLAY_NONE;
   shell.frame.moreOpened=false;
   shell.summary=shell.details=false;
@@ -1532,6 +1545,7 @@ void hud_open_target(int id) {
     shell.guideLoadedPage=-1;
     pd_ui_guide_reset(&shell.frame);
   }else if(id==HUD_COMPANION){
+    if(assist_instead(0,0))return;
     refresh_battle_companion();
   }else if(id==HUD_BALLS || id==HUD_REPEL || id==HUD_BAG){
     shell.frame.tab=PD_TAB_BAG;
@@ -1656,7 +1670,7 @@ void controls() {
         hudCursor=hud_first(&hudHits);
         hudConsumed|=buttons;
       }
-      else{
+      else if(!assist_instead(0,0)){
         refresh();refresh_battle_companion();companion=true;
         shell.mapX=snapshot.mapX;shell.mapY=snapshot.mapY;
       }
@@ -1664,7 +1678,8 @@ void controls() {
     }
     return;
   }
-  if(companionTap) {
+  if(companionTap && assist_instead(0,0)) {
+  }else if(companionTap) {
     companion=!companion;
     if(companion){refresh();refresh_battle_companion();shell.mapX=snapshot.mapX;shell.mapY=snapshot.mapY;}
   }
@@ -2315,6 +2330,14 @@ const char* method(int m){
 }
 void pd_ds_assist_names(const std::vector<uint8_t>& rom){
   if(!ds_cart_names(rom,pd_ds::companionGame,pd_ds::assist::cart))pd_ds::assist::cart={};
+}
+RETRO_API void retro_pd_companion_off(int off){pd_ds::companionOff=off!=0;if(off)pd_ds::companion=false;}
+RETRO_API int retro_pd_assist_request(int* tab,int* slot){
+  if(pd_ds::assistReqTab<0)return 0;
+  if(tab)*tab=pd_ds::assistReqTab;
+  if(slot)*slot=pd_ds::assistReqSlot;
+  pd_ds::assistReqTab=-1;
+  return 1;
 }
 RETRO_API void retro_pd_language(const char* code){pd_ds::assist::french=code&&!std::strncmp(code,"fr",2);}
 // The assistant's MAP: the region map with the player's head, whole, as 0xAARRGGBB pixels. 1 = drawn into out (*w x *h),

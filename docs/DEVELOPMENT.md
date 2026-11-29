@@ -2990,6 +2990,13 @@ record (the joined battles' `cb_mon_ok`) and that its own slot still holds what 
 would hold the other's Pokémon in the partner's save and its own back: a copy): DONE / ACK wait, the save is tried again every
 5 s on the field with a notice asking the player to save, and the game's own save counter (gameStats[GAME_STAT_SAVED_GAME] ^
 encryptionKey) moving after our last try means the player saved from the START menu.
+**Capsule's assistant in place of the companion**: `retro_pd_companion_off(1)` (both cores; Capsule's iPhone / Android / PC
+call it) keeps PokeDaisy's companion shut: X (GBA), the companion button (DS), a HUD part or the quick menu's COMPANION row
+leaves a request instead, `retro_pd_assist_request(&tab, &slot)` (tab 0 team + slot, 1 the place's wild Pokemon, 2 the bag,
+3 the map), which the frontend answers with its own assistant (`retro_pd_assist` / `retro_pd_assist_map`). The HUD, the
+quick menu, EXPAND and the DS one-screen layout with its battle strip are untouched (the strip shows only while the
+companion is shut, so it now always can).
+
 **FireRed / LeafGreen trades (Capsule's libretro core)**: the same flow on English FireRed / LeafGreen 1.0 and French FireRed
 (`libretro/pd_coop_frlg.inc`): a `struct coop_api` whose battle calls all refuse (its STATUS is never ready, battle messages are
 dropped, no story spots) and whose trade calls are the FireRed engine's own (the free field with gMain.inBattle at bit 1 and the

@@ -1506,8 +1506,41 @@ static void hud_focus_start(void) {
   hudState.focus = hud_first(&hudHits);
 }
 
+/* Capsule: PokeDaisy's companion off (retro_pd_companion_off). What would open it - X, a HUD part, the quick menu's row -
+ * asks the frontend for its own companion instead (retro_pd_assist_request): tab 0 team (slot), 1 the place's wild
+ * Pokemon, 2 the bag, 3 the map. */
+static bool companionOff;
+static int assistReqTab = -1, assistReqSlot;
+static bool assist_instead(int tab, int slot) {
+  if (!companionOff)
+    return false;
+  assistReqTab = tab;
+  assistReqSlot = slot;
+  return true;
+}
+RETRO_API void retro_pd_companion_off(int off) {
+  companionOff = off != 0;
+  if (companionOff)
+    companion = false;
+}
+RETRO_API int retro_pd_assist_request(int *tab, int *slot) {
+  if (assistReqTab < 0)
+    return 0;
+  if (tab)
+    *tab = assistReqTab;
+  if (slot)
+    *slot = assistReqSlot;
+  assistReqTab = -1;
+  return 1;
+}
+
 /* What a HUD part does when pressed (the HUD cursor's A, or a tap): its companion tab, or the game's PC. */
 static void hud_press(int id) {
+  if (id != HUD_PC && assist_instead(id >= HUD_SLOT && id < HUD_SLOT + PD_PARTY_SIZE ? 0
+                                     : id == HUD_MAP || id == HUD_MAP_BUTTON ? 3
+                                     : id == HUD_WILD ? 1 : 2,
+                                     id >= HUD_SLOT && id < HUD_SLOT + PD_PARTY_SIZE ? id - HUD_SLOT : 0))
+    return;
   if (id >= HUD_SLOT && id < HUD_SLOT + PD_PARTY_SIZE) {
     ui.tab = PD_TAB_PARTY;
     ui.summarySlot = id - HUD_SLOT;
@@ -1809,11 +1842,16 @@ RETRO_API void retro_run(void) {
     }
   }
   bool wasCompanion = companion;
-  if (down(companionBtn) && !hudFocus) {
+  if (down(companionBtn) && !hudFocus && assist_instead(0, 0)) {
+    quickOpen = flyList = repelList = false;
+    flyAsk = 0;
+  } else if (down(companionBtn) && !hudFocus) {
     companion = !companion;
     quickOpen = flyList = repelList = false;
     flyAsk = 0;
   }
+  if (companionOff)
+    companion = false; /* Capsule's own companion takes its place */
   // The HUD button: the cursor goes onto the HUD, the D-pad moves it, A presses what it is on, B / the button leave.
   if (hudFocus && (companion || !hudShown)) {
     hudFocus = false;
@@ -2022,7 +2060,8 @@ RETRO_API void retro_run(void) {
         notice(settings.wildOff ? "Wild encounters off" : "Wild encounters on");
         break;
       case QUICK_COMPANION:
-        companion = true;
+        if (!assist_instead(0, 0))
+          companion = true;
         break;
       case QUICK_TRADE:
         shortcutBlocked |= held; // the A that picked it stays out of the trade window
@@ -2592,7 +2631,7 @@ RETRO_API void retro_pd_dock(int w, int h) {
 
 /* Opens (1) or closes (0) the companion in the dock. */
 RETRO_API void retro_pd_dock_open(int open) {
-  if (!haveGame || !DOCKED)
+  if (!haveGame || !DOCKED || companionOff)
     return;
   companion = open != 0;
   if (companion) {
