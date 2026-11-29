@@ -128,6 +128,17 @@ static void assist_mon(struct assist_buf *b, const struct pd_mon *m) {
   ab_raw(b, "}");
 }
 
+static const char *assist_pocket(int pocket) {
+  static const char *const FR[PD_POCKET_COUNT] = {"Objets", "Poké Balls", "CT & CS", "Baies", "Objets rares", "Soins",
+                                                  "Lettres", "Objets de combat", "Méga-Gemmes"};
+  static const char *const EN[PD_POCKET_COUNT] = {"Items", "Poké Balls", "TMs & HMs", "Berries", "Key items", "Medicine",
+                                                  "Mail", "Battle items", "Mega Stones"};
+  const char *lang = pd_tr_language();
+  if (pocket < 0 || pocket >= PD_POCKET_COUNT)
+    return "";
+  return lang && !strcmp(lang, "fr") ? FR[pocket] : EN[pocket];
+}
+
 /* The assistant's JSON into out (cap bytes, terminated): its length, or the size it needs when cap is too small, or
  * -1 when no game is read (a Game Boy game's party isn't, yet). Stats in the order HP, Attack, Defense, Speed,
  * Sp. Atk, Sp. Def. Call it between two frames (it reads the game's memory). */
@@ -152,11 +163,36 @@ RETRO_API int retro_pd_assist(char *out, int cap) {
   ab_raw(&b, "]");
   // In a battle: the foe out (a wild one's IVs too, where the game's layout reads them).
   if (snap.inBattle && snap.foeActive >= 0 && snap.foeActive < snap.foeCount) {
-    ab_raw(&b, ",\"foe\":");
+    ab_fmt(&b, ",\"wildBattle\":%s,\"foe\":", snap.isTrainer ? "false" : "true");
     assist_mon(&b, &snap.foes[snap.foeActive]);
   }
+  // The bag, pocket by pocket (the game's own item names).
+  ab_raw(&b, ",\"bag\":[");
+  if (snap.bagOk) {
+    int pockets = 0;
+    for (int p = 0; p < PD_POCKET_COUNT; p++) {
+      if (snap.bag[p].count <= 0)
+        continue;
+      ab_raw(&b, pockets++ ? ",{\"pocket\":" : "{\"pocket\":");
+      ab_str(&b, assist_pocket(p));
+      ab_raw(&b, ",\"items\":[");
+      int n = 0;
+      for (int i = 0; i < snap.bag[p].count && i < PD_POCKET_SLOTS; i++) {
+        const struct pd_item *it = &snap.bag[p].items[i];
+        if (!it->id)
+          continue;
+        const char *name = pd_item_name(&game, it->id);
+        ab_raw(&b, n++ ? ",{\"name\":" : "{\"name\":");
+        ab_str(&b, name && *name ? name : "?");
+        ab_fmt(&b, ",\"count\":%d}", it->quantity);
+      }
+      ab_raw(&b, "]}");
+    }
+  }
+  ab_raw(&b, "]");
   // The place's wild Pokemon, by way of meeting them, highest odds first (pd_wild_here: merged per species).
   struct pd_wild_set w;
+  int missing[64], missingCount = 0;
   ab_raw(&b, ",\"wild\":[");
   if ((game.cfg->gb || game.cfg->wildHeaders) && pd_wild_here(&game, &snap, &w)) {
     int methods = 0;
@@ -172,16 +208,67 @@ RETRO_API int retro_pd_assist(char *out, int cap) {
         int national = pd_dex_national(&game, x->species);
         ab_fmt(&b, "%s{\"species\":%d,\"national\":%d,\"name\":", i ? "," : "", x->species, national);
         ab_str(&b, pd_species_name(&game, x->species, name, sizeof name));
+        bool caught = pd_dex_caught(&snap, national);
         ab_fmt(&b, ",\"minLevel\":%d,\"maxLevel\":%d,\"percent\":%d,\"caught\":%s}", x->minLv, x->maxLv, x->pct,
-               pd_dex_caught(&snap, national) ? "true" : "false");
+               caught ? "true" : "false");
+        bool seen = false;
+        for (int k = 0; k < missingCount; k++)
+          seen |= missing[k] == national;
+        if (!caught && !seen && missingCount < 64)
+          missing[missingCount++] = national;
       }
       ab_raw(&b, "]}");
     }
   }
-  ab_raw(&b, "]}");
+  ab_fmt(&b, "],\"missing\":%d}", missingCount);
   if (b.len < cap)
     out[b.len] = 0;
   else if (cap > 0)
     out[cap - 1] = 0;
   return b.len < cap ? b.len : b.len + 1;
+}
+
+/* The assistant's MAP: the region map page the player is on, with their head, as 0xAARRGGBB pixels (the page's own
+ * frame left out). 1 = drawn into out (*w x *h), -1 = out too small (*w, *h say what it needs), 0 = no map. The first
+ * call scans the ROM for the art (well under a second). */
+RETRO_API int retro_pd_assist_map(uint32_t *out, int cap, int *w, int *h) {
+  if (!core || !game.cfg || !w || !h)
+    return 0;
+  snapshot();
+  if (!snap.valid)
+    return 0;
+  const struct pd_map_art *art = pd_map_art(&game);
+  if (!art || !art->ok || art->pages <= 0)
+    return 0;
+  int page = 0, tx = -1, ty = -1;
+  bool here = pd_map_player_tile(&game, &snap, &page, &tx, &ty);
+  if (page < 0 || page >= art->pages)
+    page = 0;
+  int l = art->crop[page][0], t = art->crop[page][1], r = art->crop[page][2], bt = art->crop[page][3];
+  if (r <= l || bt <= t) {
+    l = t = 0;
+    r = art->w;
+    bt = art->h;
+  }
+  int W = r - l, H = bt - t;
+  *w = W;
+  *h = H;
+  if (!out || cap < W * H)
+    return -1;
+  for (int y = 0; y < H; y++)
+    for (int x = 0; x < W; x++)
+      out[y * W + x] = 0xFF000000u | (art->page[page][(t + y) * art->w + l + x] & 0xFFFFFF);
+  int gender = snap.gender == 1 ? 1 : 0;
+  if (here && art->hasHead[gender]) {
+    // The head's 16 x 16 centred on its 8 x 8 tile, as the game draws it.
+    int hx = tx * 8 + 4 - 8 - l, hy = ty * 8 + 4 - 8 - t;
+    for (int y = 0; y < 16; y++)
+      for (int x = 0; x < 16; x++) {
+        uint32_t p = art->head[gender][y * 16 + x];
+        int px = hx + x, py = hy + y;
+        if (p != PD_MAP_CLEAR && px >= 0 && py >= 0 && px < W && py < H)
+          out[py * W + px] = 0xFF000000u | (p & 0xFFFFFF);
+      }
+  }
+  return 1;
 }

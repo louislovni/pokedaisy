@@ -156,6 +156,20 @@ for key, src, suffix in [('unova', unova, 'BLACK'), ('sequel', sequels, 'BLACK2'
     ids = ''.join(re.findall(r'"([\d,]+)"', bank)).split(',')
     places = string_map('placeNamesBlack'+('2' if key=='sequel' else ''), source=src)
     maps[key+'Places'] = {i:places.get(int(n),'') for i,n in enumerate(ids) if n}
+# Each map's place as a line of the cart's own place names (Capsule's assistant reads them off the cart, so a French
+# cart's places come out in French): map header -> line (Gen 4), zone -> line (Gen 5).
+def int_map(name, source):
+    body = re.search(r'val '+name+r': Map<Int, Int> = mapOf\((.*?)\n\)', source, re.S)[1]
+    entries = {int(i): int(v) for i, v in re.findall(r'(\d+) to (\d+)', body)}
+    assert entries
+    return entries
+place_ids = {'platinumPlaceIds': int_map('mapPlaceIdsPlatinum', town), 'johtoPlaceIds': int_map('mapPlaceIdsHeartGold', johto)}
+for key, src, suffix in [('unova', unova, 'BLACK'), ('sequel', sequels, 'BLACK2')]:
+    bank = src.split('private const val MAP_PLACE_IDS_'+suffix+' =', 1)[1].split('\n\n', 1)[0]
+    ids = ''.join(re.findall(r'"([\d,]+)"', bank)).split(',')
+    place_ids[key+'PlaceIds'] = {i: int(n) for i, n in enumerate(ids) if n}
+for name, entries in place_ids.items():
+    out.append(f'inline constexpr int16_t {name}[] = {{'+', '.join(str(entries.get(i, -1)) for i in range(max(entries)+1))+'};')
 for name, entries in maps.items():
     out += [f'inline constexpr const char* {name}[] = {{'+', '.join(json.dumps(entries.get(i, ''), ensure_ascii=True) for i in range(max(entries)+1))+'};']
 out += ['inline constexpr char iconPath[] = '+json.dumps(icon_path)+';',

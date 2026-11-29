@@ -146,6 +146,7 @@ bool decode_mon(const uint8_t* raw,size_t size,DsMon& mon,DsGame game) {
   mon.gender=(b[24]&4)?0:(b[24]&2)?2:1;
   mon.nature=unova?b[25]:pid%25;
   mon.friendship=a[12]; // hatch counter for eggs, which the summary omits
+  {const uint32_t ot=u32(a+4);mon.shiny=((ot&0xffff)^(ot>>16)^(pid&0xffff)^(pid>>16))<8;}
   const uint32_t ivWord=u32(b+16);
   for(int i=0;i<6;++i){
     mon.stats[i]=u16(party+8+2*i);

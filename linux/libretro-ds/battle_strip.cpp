@@ -299,6 +299,56 @@ void ds_read_battle_companion(const PkNdsFieldGame* game,uint32_t (*read32)(uint
   if(out.foeActive>=out.foeCount)out.foeActive=-1;
 }
 
+bool ds_read_battle_foe(const PkNdsFieldGame* game,uint32_t (*read32)(uint32_t),const uint8_t* ram,size_t ramSize,
+                        DsGame cart,DsMon& foe,bool* trainer) {
+  if(!game || !ram || game->battleManagerPtr)return false;
+  auto at=[&](uint32_t addr,size_t count)->const uint8_t* {
+    if(addr<0x02000000)return nullptr;
+    const size_t offset=addr-0x02000000;
+    return offset<=ramSize && count<=ramSize-offset?ram+offset:nullptr;
+  };
+  auto u16=[](const uint8_t* b){return unsigned(b[0]) | (unsigned(b[1])<<8);};
+  const bool gen5=game->gen==5;
+  uint32_t foeParty=0,foeMon=0;
+  if(gen5){
+    const auto proc=gen5_battle_proc(game,read32);
+    if(!proc)return false;
+    const auto setup=read32(proc+0x10),main=read32(proc+game->offProcWork);
+    if(!in_ram(setup,0x28) || !in_ram(main,0xe8) || read32(setup+4)!=0)return false;
+    if(trainer)*trainer=read32(setup)!=0;
+    foeParty=read32(setup+0x28);
+    foeMon=read32(main+0xe8);
+  }else{
+    const auto system=gen4_battle_system(game,read32);
+    if(!in_ram(system,std::max<unsigned>(game->offBattleContext,0x6c)))return false;
+    const auto ctx=read32(system+game->offBattleContext);
+    if(!in_ram(ctx,battle_offBattleMons+2*0xc0))return false;
+    const auto type=read32(system+battle_offBattleType);
+    if(type&2)return false;
+    if(trainer)*trainer=(type&1)!=0;
+    foeParty=read32(system+0x6c);
+    foeMon=ctx+battle_offBattleMons+0xc0;
+  }
+  const auto* b=at(foeMon,gen5?0x140:0xc0);
+  if(!b || !in_ram(foeParty,8))return false;
+  const int species=u16(b+(gen5?0x0c:0));
+  const uint32_t identity=gen5?b[0x19]:read32(foeMon+0x68);
+  const unsigned count=read32(foeParty+4),stride=gen5?unova_monSize:monSize;
+  if(!count || count>PD_PARTY_SIZE)return false;
+  for(unsigned i=0;i<count;++i){
+    const auto* record=at(foeParty+8+i*stride,stride);
+    DsMon mon;
+    if(!record || !ds_decode_mon(record,stride,mon,cart))continue;
+    const bool same=gen5?identity%6==i:mon.personality==identity;
+    if(!same || mon.species!=species)continue;
+    // The battler's HP and PP are the live ones.
+    mon.hp=std::clamp(gen5?int(u16(b+0x10)):int(read32(foeMon+0x4c)),0,mon.maxHp);
+    foe=std::move(mon);
+    return true;
+  }
+  return false;
+}
+
 // The ball rows are the companion's battle read, a ball to a slot. Gen 4 fights on its own copy of the party
 // (BattleSystem.parties[0], beside the foe's at +0x6c) and writes it back afterwards, so a benched Pokemon's faint or
 // status is only there until the battle ends.

@@ -53,7 +53,7 @@ int ds_egg_icon(DsGame game);
 struct DsMon {
   int species=0, level=0, hp=0, maxHp=0, heldItem=0;
   uint32_t personality=0, experience=0, status=0;
-  bool egg=false;
+  bool egg=false, shiny=false; // shiny: by its personality and OT ID / secret ID
   int gender=0, nature=0, friendship=0;
   // Live max HP, Attack, Defense, Speed, Sp. Atk, Sp. Def, in cartridge order.
   std::array<int,6> stats{},ivs{},evs{};

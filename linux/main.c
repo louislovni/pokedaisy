@@ -891,7 +891,8 @@ static bool core_open(const char *path) {
   SYM(get_memory_size, "retro_get_memory_size")
 #undef SYM
 #ifdef POCKET_PURE
-  *(void **)&assistFn = dlsym(core.dl, "retro_pd_assist"); // optional: the GBA core's companion data
+  *(void **)&assistFn = dlsym(core.dl, "retro_pd_assist"); // optional: the GBA / DS cores' companion data
+  *(void **)&assistMapFn = dlsym(core.dl, "retro_pd_assist_map");
   assist.valid = false;
 #endif
   return true;
@@ -2159,7 +2160,7 @@ static void run_game(const char *path, int maxFrames, const char *shot, bool fro
         capturing = -1;
         pd_menu_init(&menu, "POKEDAISY", rowPtrs, menuRows);
         menu.overlay = true;
-        assist_refresh();
+        assist_open();
       }
       menuConsumed |= held;
     }
@@ -2385,7 +2386,7 @@ static void run_game(const char *path, int maxFrames, const char *shot, bool fro
         case M_ASSIST:
           assistPage = true;
           assistFromKey = false;
-          assist_refresh();
+          assist_open();
           break;
         case M_TEAMSTRIP:
           hostSet.teamStrip = !hostSet.teamStrip;

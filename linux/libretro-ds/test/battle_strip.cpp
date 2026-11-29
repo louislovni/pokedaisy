@@ -7,6 +7,7 @@ extern "C" {
 }
 #include <algorithm>
 #include <cassert>
+#include <cstdio>
 #include <fstream>
 #include <iterator>
 #include <vector>
@@ -43,6 +44,13 @@ int main(int argc,char** argv){
   assert(info.valid && info.inBattle && info.isTrainer && !info.isDouble);
   assert(info.battlers[0].species==387 && info.battlers[0].pp[0]==35);
   assert(info.battlers[1].species==390 && info.foeCount==1 && info.foeActive==0);
+  // The assistant's foe: the rival's CHIMCHAR, its whole record.
+  {
+    DsMon foe;bool trainer=false;
+    assert(ds_read_battle_foe(game,read32,ram.data(),ram.size(),DsGame::Platinum,foe,&trainer));
+    assert(trainer && foe.species==390 && foe.level==5 && foe.hp==info.battlers[1].hp);
+    for(int iv:foe.ivs)assert(iv>=0 && iv<=31);
+  }
   // The ball rows of the same fight: Turtwig out, and the rival's one Pokemon.
   DsBattleView balls;
   balls.personality=info.party[0].personality;
@@ -152,6 +160,13 @@ int main(int argc,char** argv){
   assert(info.valid && info.inBattle && !info.isTrainer && !info.isDouble);
   assert(info.battlers[0].species==381 && info.battlers[0].type1==16);
   assert(info.battlers[1].species==506 && info.foeCount==0);
+  // A wild one's IVs too (the assistant's foe).
+  {
+    DsMon foe;bool trainer=true;
+    assert(ds_read_battle_foe(black,read32,ram.data(),ram.size(),DsGame::Black,foe,&trainer));
+    assert(!trainer && foe.species==506 && foe.level==2);
+    std::printf("black wild foe ivs %d %d %d %d %d %d nature %d\n",foe.ivs[0],foe.ivs[1],foe.ivs[2],foe.ivs[3],foe.ivs[4],foe.ivs[5],foe.nature);
+  }
   const auto gs=read32(black->fieldSystemPtr);
   const auto proc=read32(read32(gs+8)+8);
   const auto client=read32(read32(proc+0x14)+0x10);

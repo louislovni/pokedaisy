@@ -55,6 +55,7 @@ extern "C" {
 #include "pd_icon.h"
 }
 namespace cart { extern uint32_t johtoField; }
+extern "C" void pd_ds_assist_names(const std::vector<uint8_t>& rom);
 namespace pd_ds {
 // PD_DS_PERF=1: every 300 frames, where a frame's time went (ms each): DSperate's own emulation, and PokeDaisy's
 // present split into composing the screens, the RGB565 copy (none where the frontend takes XRGB8888) and the HUD. Off,
@@ -1797,6 +1798,7 @@ RETRO_API bool retro_load_game(const retro_game_info* info){
       pd_ds::icons=ds_party_icons(rom,pd_ds::companionGame);
       pd_ds::hudItemIcons=ds_hud_item_icons(rom,pd_ds::companionGame);
       ds_battle_set_base_pp(ds_move_base_pp(rom,pd_ds::companionGame));
+      pd_ds_assist_names(rom); // Capsule's assistant: the cart's own names
     }
   }
   const auto old_layout=opt("pokedaisy_ds_layout");
@@ -2197,6 +2199,10 @@ RETRO_API void retro_pd_nature(int on){nat_set_on(on!=0);}
 // when the frontend said so (retro_pd_language "fr"; this core's own screens keep their language).
 namespace pd_ds::assist {
 bool french=false;
+DsCartNames cart; // the cart's own names (its language), read once per game
+const char* cart_line(const std::vector<std::string>& lines,int id){
+  return id>=0&&size_t(id)<lines.size()&&!lines[id].empty()?lines[id].c_str():nullptr;
+}
 struct Out {
   char* p;int cap,n=0;
   void raw(const char* s){for(;*s;++s){if(n+1<cap)p[n]=*s;++n;}}
@@ -2213,14 +2219,17 @@ struct Out {
   }
 };
 const char* species(int id){
+  if(!french)if(const char* own=cart_line(cart.species,id))return own;
   if(french&&id>=0&&id<int(std::size(pd_ds_fr::species))&&!(companionGame==DsGame::Johto&&ds_origin()))return pd_ds_fr::species[id];
   return ds_species(id,companionGame);
 }
 const char* move(int id){
+  if(!french)if(const char* own=cart_line(cart.moves,id))return own;
   if(french&&id>0&&id<int(std::size(pd_ds_fr::moves))&&!(companionGame==DsGame::Johto&&ds_origin()))return pd_ds_fr::moves[id];
   return ds_move(id,companionGame);
 }
 const char* item(int id){
+  if(!french)if(const char* own=cart_line(cart.items,id))return own;
   if(french&&id>0&&id<int(std::size(pd_ds_fr::items))&&!(companionGame==DsGame::Johto&&ds_origin()))return pd_ds_fr::items[id];
   return ds_item(id,companionGame);
 }
@@ -2252,13 +2261,79 @@ const char* hidden_power(const DsMon& m){
   const int t=bits*15/63;
   return french?FR[t]:EN[t];
 }
+// The map's place: its line of the cart's place names, else the English table's.
+const char* place(int map){
+  int id=-1;
+  auto pick=[&](const int16_t* ids,size_t n){if(map>=0&&size_t(map)<n)id=ids[map];};
+  switch(companionGame){
+    case DsGame::Platinum:pick(pd_ds_data::platinumPlaceIds,std::size(pd_ds_data::platinumPlaceIds));break;
+    case DsGame::Johto:pick(pd_ds_data::johtoPlaceIds,std::size(pd_ds_data::johtoPlaceIds));break;
+    case DsGame::Black:case DsGame::White:pick(pd_ds_data::unovaPlaceIds,std::size(pd_ds_data::unovaPlaceIds));break;
+    case DsGame::Black2:case DsGame::White2:pick(pd_ds_data::sequelPlaceIds,std::size(pd_ds_data::sequelPlaceIds));break;
+    default:break;
+  }
+  if(const char* own=cart_line(cart.places,id))return own;
+  return ds_place(map,companionGame);
+}
+const char* pocket(int p){
+  // DsItem.pocket: Gen 4 ITEMS, KEY ITEMS, TMs, MAIL, MEDICINE, BERRIES, BALLS, BATTLE; Gen 5 has no MAIL.
+  static const char* const FR[8]={"Objets","Objets rares","CT & CS","Lettres","Soins","Baies","Poké Balls","Objets de combat"};
+  static const char* const EN[8]={"Items","Key items","TMs & HMs","Mail","Medicine","Berries","Poké Balls","Battle items"};
+  if(ds_unova(companionGame)&&p>=3)++p;
+  return p>=0&&p<8?(french?FR[p]:EN[p]):"";
+}
+void mon_json(Out& b,const DsMon& m){
+  b.fmt("{\"species\":%d,\"national\":%d,\"name\":",m.species,m.species);b.str(m.egg?(french?"Œuf":"Egg"):species(m.species));
+  b.raw(",\"nickname\":");b.str(m.egg?(french?"Œuf":"Egg"):m.nickname.empty()?species(m.species):m.nickname.c_str());
+  b.fmt(",\"level\":%d,\"hp\":%d,\"maxHp\":%d,\"status\":",m.level,m.hp,m.maxHp);b.str(status(m));
+  b.fmt(",\"shiny\":%s,\"egg\":%s,\"gender\":%d",m.shiny&&!m.egg?"true":"false",m.egg?"true":"false",m.gender);
+  if(m.heldItem>0){b.raw(",\"item\":");b.str(item(m.heldItem));}
+  b.raw(",\"moves\":[");
+  for(int k=0,first=1;k<4;++k){
+    if(m.moves[k]<=0)continue;
+    if(!first)b.raw(",");first=0;
+    b.raw("{\"name\":");b.str(move(m.moves[k]));b.fmt(",\"pp\":%d}",m.pp[k]);
+  }
+  b.raw("]");
+  if(!m.egg){
+    b.fmt(",\"ivs\":[%d,%d,%d,%d,%d,%d]",m.ivs[0],m.ivs[1],m.ivs[2],m.ivs[3],m.ivs[4],m.ivs[5]);
+    b.fmt(",\"evs\":[%d,%d,%d,%d,%d,%d]",m.evs[0],m.evs[1],m.evs[2],m.evs[3],m.evs[4],m.evs[5]);
+    b.fmt(",\"stats\":[%d,%d,%d,%d,%d,%d]",m.stats[0],m.stats[1],m.stats[2],m.stats[3],m.stats[4],m.stats[5]);
+    const int n=m.nature;
+    b.raw(",\"nature\":");b.str(nature(n));
+    const bool neutral=n<0||n>=25||n/5==n%5;
+    b.fmt(",\"natureUp\":%d,\"natureDown\":%d",neutral?-1:1+n/5,neutral?-1:1+n%5);
+    b.raw(",\"hiddenPower\":");b.str(hidden_power(m));
+  }
+  b.raw("}");
+}
 const char* method(int m){
   static const char* const FR[10]={"Herbes / grotte","Herbes sombres","Herbes qui bougent","Surf","Eau agitée","Méga Canne",
     "Pêche en eau agitée","Canne","Super Canne","Éclate-Roc"};
   return m>=0&&m<10?(french?FR[m]:ds_guide_method(m)):"";
 }
 }
+void pd_ds_assist_names(const std::vector<uint8_t>& rom){
+  if(!ds_cart_names(rom,pd_ds::companionGame,pd_ds::assist::cart))pd_ds::assist::cart={};
+}
 RETRO_API void retro_pd_language(const char* code){pd_ds::assist::french=code&&!std::strncmp(code,"fr",2);}
+// The assistant's MAP: the region map with the player's head, whole, as 0xAARRGGBB pixels. 1 = drawn into out (*w x *h),
+// -1 = out too small (*w, *h say what it needs), 0 = no map here.
+RETRO_API int retro_pd_assist_map(uint32_t* out,int cap,int* w,int* h){
+  using namespace pd_ds;
+  if(!nds||companionGame==DsGame::Unsupported||!w||!h)return 0;
+  DsCompanion fresh=ds_read_companion(nds->bus.main_ram.get(),nds->bus.main_ram_size(),companionGame);
+  const auto& s=fresh.valid?fresh:snapshot;
+  if(!s.valid||map.width<=0||map.height<=0||map.background.size()<size_t(map.width)*map.height)return 0;
+  ds_map_update(map,s);
+  *w=map.width;*h=map.height;
+  if(!out||cap<map.width*map.height)return -1;
+  pd_canvas c;pd_canvas_init(&c,map.width,map.height,out);
+  pd_fill(&c,0,0,map.width,map.height,0);
+  ds_draw_minimap(&c,s,map,0,0,map.width,map.height);
+  for(int i=0;i<map.width*map.height;++i)out[i]=0xFF000000u|(out[i]&0xFFFFFF);
+  return 1;
+}
 RETRO_API int retro_pd_assist(char* out,int cap){
   using namespace pd_ds;
   using namespace pd_ds::assist;
@@ -2269,39 +2344,34 @@ RETRO_API int retro_pd_assist(char* out,int cap){
   const auto& s=fresh.valid?fresh:snapshot;
   if(!s.valid){out[0]=0;return 0;}
   Out b{out,cap};
+  DsMon foe;bool trainer=false;
+  const bool battle=ds_read_battle_foe(game,read32,nds->bus.main_ram.get(),nds->bus.main_ram_size(),companionGame,foe,&trainer);
   b.raw("{\"game\":");b.str("DS");
-  b.raw(",\"place\":");b.str(ds_place(s.map,companionGame));
-  b.fmt(",\"money\":%d,\"inBattle\":false,\"team\":[",s.money);
+  b.raw(",\"place\":");b.str(place(s.map));
+  b.fmt(",\"money\":%d,\"inBattle\":%s,\"team\":[",s.money,battle?"true":"false");
   for(size_t i=0;i<s.party.size()&&i<6;++i){
-    const auto& m=s.party[i];
     if(i)b.raw(",");
-    b.fmt("{\"species\":%d,\"national\":%d,\"name\":",m.species,m.species);b.str(m.egg?(french?"Œuf":"Egg"):species(m.species));
-    b.raw(",\"nickname\":");b.str(m.egg?(french?"Œuf":"Egg"):m.nickname.empty()?species(m.species):m.nickname.c_str());
-    b.fmt(",\"level\":%d,\"hp\":%d,\"maxHp\":%d,\"status\":",m.level,m.hp,m.maxHp);b.str(status(m));
-    b.fmt(",\"shiny\":false,\"egg\":%s,\"gender\":%d",m.egg?"true":"false",m.gender);
-    if(m.heldItem>0){b.raw(",\"item\":");b.str(item(m.heldItem));}
-    b.raw(",\"moves\":[");
-    for(int k=0,first=1;k<4;++k){
-      if(m.moves[k]<=0)continue;
-      if(!first)b.raw(",");first=0;
-      b.raw("{\"name\":");b.str(move(m.moves[k]));b.fmt(",\"pp\":%d}",m.pp[k]);
+    mon_json(b,s.party[i]);
+  }
+  b.raw("]");
+  if(battle){b.fmt(",\"wildBattle\":%s,\"foe\":",trainer?"false":"true");mon_json(b,foe);}
+  b.raw(",\"bag\":[");
+  {
+    int open=-1;
+    for(const auto& it:s.bag){
+      if(it.pocket!=open){
+        if(open>=0)b.raw("]},");
+        b.raw("{\"pocket\":");b.str(pocket(it.pocket));b.raw(",\"items\":[");
+        open=it.pocket;
+      }else b.raw(",");
+      b.raw("{\"name\":");b.str(item(it.id));b.fmt(",\"count\":%d}",it.count);
     }
-    b.raw("]");
-    if(!m.egg){
-      b.fmt(",\"ivs\":[%d,%d,%d,%d,%d,%d]",m.ivs[0],m.ivs[1],m.ivs[2],m.ivs[3],m.ivs[4],m.ivs[5]);
-      b.fmt(",\"evs\":[%d,%d,%d,%d,%d,%d]",m.evs[0],m.evs[1],m.evs[2],m.evs[3],m.evs[4],m.evs[5]);
-      b.fmt(",\"stats\":[%d,%d,%d,%d,%d,%d]",m.stats[0],m.stats[1],m.stats[2],m.stats[3],m.stats[4],m.stats[5]);
-      const int n=m.nature;
-      b.raw(",\"nature\":");b.str(nature(n));
-      const bool neutral=n<0||n>=25||n/5==n%5;
-      b.fmt(",\"natureUp\":%d,\"natureDown\":%d",neutral?-1:1+n/5,neutral?-1:1+n%5);
-      b.raw(",\"hiddenPower\":");b.str(hidden_power(m));
-    }
-    b.raw("}");
+    if(open>=0)b.raw("]}");
   }
   b.raw("],\"wild\":[");
   const auto here=ds_guide_here(s,soulSilver);
   int open=-1;
+  std::vector<int> missing;
   for(int i=0;i<here.count;++i){
     const auto& e=here.entries[i];
     if(e.method!=open){
@@ -2311,11 +2381,13 @@ RETRO_API int retro_pd_assist(char* out,int cap){
       open=e.method;
     }else b.raw(",");
     const bool caught=e.species<s.dexCaught.size()&&s.dexCaught[e.species];
+    if(!caught&&std::find(missing.begin(),missing.end(),e.species)==missing.end())missing.push_back(e.species);
     b.fmt("{\"species\":%d,\"national\":%d,\"name\":",e.species,e.species);b.str(species(e.species));
     b.fmt(",\"minLevel\":%d,\"maxLevel\":%d,\"percent\":%d,\"caught\":%s}",e.low,e.high,e.chance,caught?"true":"false");
   }
   if(open>=0)b.raw("]}");
-  b.raw("]}");
+  b.fmt("],\"missing\":%d",int(missing.size()));
+  b.raw("}");
   if(b.n<cap)out[b.n]=0;else out[cap-1]=0;
   return b.n;
 }
@@ -2323,7 +2395,7 @@ RETRO_API void retro_pd_ambience(int dsWeather,int){pd_ds::sky::dsWeather=dsWeat
 RETRO_API int retro_pd_ff_audio(int16_t* out,int maxFrames){
   return pd_ds::ffs::on?pd_ds::ffs::audio(out,maxFrames):0;
 }
-RETRO_API void retro_unload_game(){pd_ds::sky::table=1;pd_ds::sky::cartState=0;pd_ds::sky::kind=DSW_NONE;pd_ds::sky::skyNow=0;dsw_close();pd_ds::ffs::reset();pd_ds::ffs::copy.reset();pd_ds::ffs::on=pd_ds::ffs::broken=false;pd_ds::wide::stop();pd_ds::wide::mx=pd_ds::wide::my=pd_ds::wide::myT=pd_ds::wide::myB=pd_ds::wide::clearBelow=pd_ds::wide::hudTop=0;pd_ds::wide::fB=1;pd_ds::wide::outW=512;pd_ds::wide::outH=384;ds_unload_game();pd_ds::clear();}
+RETRO_API void retro_unload_game(){pd_ds_assist_names({});pd_ds::sky::table=1;pd_ds::sky::cartState=0;pd_ds::sky::kind=DSW_NONE;pd_ds::sky::skyNow=0;dsw_close();pd_ds::ffs::reset();pd_ds::ffs::copy.reset();pd_ds::ffs::on=pd_ds::ffs::broken=false;pd_ds::wide::stop();pd_ds::wide::mx=pd_ds::wide::my=pd_ds::wide::myT=pd_ds::wide::myB=pd_ds::wide::clearBelow=pd_ds::wide::hudTop=0;pd_ds::wide::fB=1;pd_ds::wide::outW=512;pd_ds::wide::outH=384;ds_unload_game();pd_ds::clear();}
 RETRO_API void retro_run(){
   if(!nds)return;
   input_poll_cb();

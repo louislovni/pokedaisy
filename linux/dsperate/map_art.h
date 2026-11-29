@@ -1,6 +1,7 @@
 // GPL-3.0. DS map assets decoded from the owner's cartridge, as NdsArt.kt does.
 #pragma once
 #include <cstdint>
+#include <string>
 #include <vector>
 #include "companion.h"
 struct DsMapArt {
@@ -12,6 +13,10 @@ struct DsMapArt {
   int width=0,height=0,skin=-1,unlock=-1;
   uint64_t arrivals=0;
 };
+// The cart's own names (its language: a French cart's are French), from its message banks (NdsArt.kt's NameBanks):
+// species, moves, items, places by line. False for a cart it has no banks for (Japanese, Korean, a hack's own).
+struct DsCartNames { std::vector<std::string> species,moves,items,places; };
+bool ds_cart_names(const std::vector<uint8_t>& rom,DsGame game,DsCartNames& out);
 DsMapArt ds_map_art(const std::vector<uint8_t>& rom,DsGame game=DsGame::Platinum);
 void ds_map_update(DsMapArt&,const DsCompanion&);
 int ds_map_section(int x,int y);

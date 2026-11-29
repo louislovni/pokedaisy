@@ -950,3 +950,26 @@ std::vector<uint8_t> ds_move_base_pp(const std::vector<uint8_t>& rom,DsGame game
   return pp;
  }catch(const std::exception&){return {};}
 }
+
+bool ds_cart_names(const std::vector<uint8_t>& rom,DsGame game,DsCartNames& out){
+  out={};
+  if(rom.size()<0x200 || rom[0xF]=='J' || rom[0xF]=='K' || (game==DsGame::Johto && ds_origin()))return false;
+  struct Banks{const char* msg;unsigned species,moves,items,places;};
+  Banks b;
+  switch(game){
+    case DsGame::Platinum:b={"/msgdata/pl_msg.narc",412,647,392,433};break;
+    case DsGame::Johto:b={"/a/0/2/7",237,750,222,279};break;
+    case DsGame::Black:case DsGame::White:b={"/a/0/0/2",70,203,54,89};break;
+    case DsGame::Black2:case DsGame::White2:b={"/a/0/0/2",90,403,64,109};break;
+    default:return false;
+  }
+  try{
+    const auto messages=file(rom,b.msg);
+    const bool unova=ds_unova(game);
+    out.species=dex_text(member(messages,b.species),unova,8000);
+    out.moves=dex_text(member(messages,b.moves),unova,8000);
+    out.items=dex_text(member(messages,b.items),unova,8000);
+    out.places=dex_text(member(messages,b.places),unova,8000);
+  }catch(const std::exception&){out={};return false;}
+  return out.species.size()>400 && out.moves.size()>400;
+}

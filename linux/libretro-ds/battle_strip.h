@@ -38,6 +38,12 @@ void ds_read_battle_companion(const PkNdsFieldGame*,uint32_t (*read32)(uint32_t)
 void ds_read_battle_balls(const PkNdsFieldGame*,uint32_t (*read32)(uint32_t),
                           const uint8_t* ram,size_t ramSize,const DsCompanion&,DsBattleView&);
 const char* ds_battle_species(const DsBattleView&);
+// Capsule's assistant: the foe out in a single battle (wild or trainer), its whole record (IVs, EVs, nature). False
+// outside a single battle or when its record can't be read. [trainer]: a trainer's battle.
+struct DsMon;
+enum class DsGame;
+bool ds_read_battle_foe(const PkNdsFieldGame*,uint32_t (*read32)(uint32_t),const uint8_t* ram,size_t ramSize,
+                        DsGame game,DsMon& foe,bool* trainer);
 
 struct DsBattleTap { bool down=false; int x=0,y=0; };
 struct DsBattleStrip {
