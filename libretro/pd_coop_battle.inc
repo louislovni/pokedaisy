@@ -93,13 +93,18 @@ static const struct coop_api {
   int (*trade_mon)(struct mCore *, int, const uint8_t *);
   int (*evolve_trade)(struct mCore *, int);
   uint32_t battleMoves; /* gBattleMoves (the PP check of a partner's Pokémon) */
+  /* this player's party and save blocks (the trade side): gPlayerParty, gPlayerPartyCount, gSaveBlock1Ptr, gSaveBlock2Ptr,
+   * SaveBlock1's gameStats[GAME_STAT_SAVED_GAME] and SaveBlock2's encryptionKey offsets */
+  uint32_t party, partyCount, sb1Ptr, sb2Ptr, savedStatOff, keyOff;
+  int battles; /* 0: trades only (FireRed / LeafGreen: pd_coop_frlg.inc) */
 } COOP_EN = {pk_coop_install, pk_coop_refused, pk_coop_link_install, pk_coop_link_refused, pk_coop_link_take,
              pk_coop_link_give, pk_coop_link_state, pk_coop_link_tick, pk_coop_link_bad_blocks, pk_coop_link_leave,
              pk_coop_link_result, pk_coop_link_result_clear, pk_coop_link_reset, pk_coop_link_caught, pk_coop_link_host_hold,
              pk_coop_link_host_go, pk_coop_link_partner_go, pk_coop_on_free_field, pk_coop_join_kind, pk_coop_join_trainers,
              pk_coop_partner_free, pk_coop_give_mon, pk_coop_save_game, pk_coop_white_out, pk_coop_after_set_call,
              pk_coop_after_set_cap, pk_coop_story_arm, pk_coop_story_state, pk_coop_story_go, pk_coop_story_cancel,
-             pk_coop_story_disarm, pk_coop_release_script, pk_coop_trade_mon, pk_coop_evolve_trade, 0x0831C898u},
+             pk_coop_story_disarm, pk_coop_release_script, pk_coop_trade_mon, pk_coop_evolve_trade, 0x0831C898u,
+             0x020244ECu, 0x020244E9u, 0x03005D8Cu, 0x03005D90u, 0x159Cu, 0xACu, 1},
   COOP_FR = {pk_coopfr_install, pk_coopfr_refused, pk_coopfr_link_install, pk_coopfr_link_refused, pk_coopfr_link_take,
              pk_coopfr_link_give, pk_coopfr_link_state, pk_coopfr_link_tick, pk_coopfr_link_bad_blocks, pk_coopfr_link_leave,
              pk_coopfr_link_result, pk_coopfr_link_result_clear, pk_coopfr_link_reset, pk_coopfr_link_caught,
@@ -107,9 +112,20 @@ static const struct coop_api {
              pk_coopfr_join_kind, pk_coopfr_join_trainers, pk_coopfr_partner_free, pk_coopfr_give_mon, pk_coopfr_save_game,
              pk_coopfr_white_out, pk_coopfr_after_set_call, pk_coopfr_after_set_cap, pk_coopfr_story_arm,
              pk_coopfr_story_state, pk_coopfr_story_go, pk_coopfr_story_cancel, pk_coopfr_story_disarm,
-             pk_coopfr_release_script, pk_coopfr_trade_mon, pk_coopfr_evolve_trade, 0x08324408u};
+             pk_coopfr_release_script, pk_coopfr_trade_mon, pk_coopfr_evolve_trade, 0x08324408u,
+             0x020244ECu, 0x020244E9u, 0x03005D8Cu, 0x03005D90u, 0x159Cu, 0xACu, 1};
 
-/* Retail English and French Emerald only (their SHA-1s: the bridge's addresses are those carts'). */
+#include "pd_coop_frlg.inc"
+
+/* FireRed / LeafGreen: the cart's addresses filled in when the cart is recognised. */
+static struct coop_api COOP_FRLG = {frlg_no, frlg_refused, frlg_link_install, frlg_refused, frlg_take, frlg_give, frlg_no,
+             frlg_tick, frlg_bad_blocks, frlg_leave, frlg_result, frlg_void, frlg_reset, frlg_caught, frlg_no, frlg_go, frlg_go,
+             frlg_free_field, frlg_no, frlg_join_trainers, frlg_partner_free, frlg_give_mon, frlg_save_game, frlg_minus,
+             frlg_set_call, frlg_set_cap, frlg_story_arm, frlg_no, frlg_story_go, frlg_minus, frlg_void, frlg_minus,
+             frlg_trade_mon, frlg_evolve_trade, 0, 0, 0, 0, 0, 0x1200u, 0xF20u, 0};
+
+/* Retail English and French Emerald (their SHA-1s: the bridge's addresses are those carts'), and for trades only English
+ * FireRed / LeafGreen 1.0 and French FireRed. */
 static const struct coop_api *cb_api(void) {
   if (!core || !PD_BE_IS_GBA())
     return NULL;
@@ -117,6 +133,14 @@ static const struct coop_api *cb_api(void) {
     return &COOP_EN;
   if (!strcmp(game.sha1, "ca666651374d89ca439007bed54d839eb7bd14d0"))
     return &COOP_FR;
+  for (size_t i = 0; i < sizeof FRLG_CARTS / sizeof FRLG_CARTS[0]; i++)
+    if (!strcmp(game.sha1, FRLG_CARTS[i].sha1)) {
+      frlg = &FRLG_CARTS[i];
+      COOP_FRLG.battleMoves = frlg->gBattleMoves;
+      COOP_FRLG.party = frlg->gPlayerParty, COOP_FRLG.partyCount = frlg->gPlayerPartyCount;
+      COOP_FRLG.sb1Ptr = frlg->gSaveBlock1Ptr, COOP_FRLG.sb2Ptr = frlg->gSaveBlock2Ptr;
+      return &COOP_FRLG;
+    }
   return NULL;
 }
 
@@ -355,7 +379,8 @@ static void cb_identity(struct cb_identity *who) {
   who->gender = 0, who->otId = 0;
   uint32_t sb2 = 0;
   uint8_t raw[14];
-  if (!pd_lr_read_memory(core, CB_SAVEBLOCK2_PTR, &sb2, 4) || (sb2 >> 24) != 2 || !pd_lr_read_memory(core, sb2, raw, 14))
+  const struct coop_api *api = cb_api();
+  if (!api || !pd_lr_read_memory(core, api->sb2Ptr, &sb2, 4) || (sb2 >> 24) != 2 || !pd_lr_read_memory(core, sb2, raw, 14))
     return;
   memcpy(who->name, raw, 7); /* PLAYER_NAME_LENGTH + its end */
   who->name[7] = 0xFF;
@@ -365,7 +390,8 @@ static void cb_identity(struct cb_identity *who) {
 
 static int cb_party(uint8_t party[6 * CB_MON]) {
   uint8_t n = 0;
-  if (!pd_lr_read_memory(core, CB_PARTY_COUNT, &n, 1) || !pd_lr_read_memory(core, CB_PARTY, party, 6 * CB_MON))
+  const struct coop_api *api = cb_api();
+  if (!api || !pd_lr_read_memory(core, api->partyCount, &n, 1) || !pd_lr_read_memory(core, api->party, party, 6 * CB_MON))
     return 0;
   return n > 6 ? 6 : n;
 }
@@ -1118,6 +1144,9 @@ static int cb_story_at(int *trainer, bool *beaten) {
   *trainer = 0, *beaten = true;
   if (!pk_partner_self(core, self) || !self[PK_PARTNER_SELF_VALID])
     return 0;
+  const struct coop_api *api = cb_api();
+  if (!api || !api->battles)
+    return 0; /* the spots are Emerald's maps */
   int tx = self[PK_PARTNER_SELF_FX] / 16 - 7, ty = self[PK_PARTNER_SELF_FY] / 16 - 7;
   for (size_t i = 0; i < sizeof CB_STORY_SPOTS / sizeof CB_STORY_SPOTS[0]; i++) {
     const struct cb_story_spot *e = &CB_STORY_SPOTS[i];
@@ -1323,6 +1352,8 @@ RETRO_API void retro_pd_coop_battle_in(int type, const uint8_t *p, size_t n) {
   }
   if (!p || n > CB_MAX_PAYLOAD + 64 || !cb_api() || !cb_decode(type, p, (int)n, &m))
     return;
+  if (!cb_api()->battles && m.type != CB_STATUS)
+    return; /* FireRed / LeafGreen: trades only (its STATUS says it's never ready) */
   switch (m.type) {
   case CB_STATUS:
     cb.partnerFree = m.free, cb.partnerReady = m.ready, cb.partnerStory = m.story;
@@ -1482,7 +1513,9 @@ static void cb_before_frame(void) {
       }
       break;
     }
-    if (!lb.pumping && api->host_hold(core)) {
+    if (!api->battles) {
+      /* FireRed / LeafGreen: trades only */
+    } else if (!lb.pumping && api->host_hold(core)) {
       if (!cb.startHandled) {
         cb.startHandled = true;
         cb_offer_battle();

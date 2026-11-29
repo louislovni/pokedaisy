@@ -2990,6 +2990,14 @@ record (the joined battles' `cb_mon_ok`) and that its own slot still holds what 
 would hold the other's Pokémon in the partner's save and its own back: a copy): DONE / ACK wait, the save is tried again every
 5 s on the field with a notice asking the player to save, and the game's own save counter (gameStats[GAME_STAT_SAVED_GAME] ^
 encryptionKey) moving after our last try means the player saved from the START menu.
+**FireRed / LeafGreen trades (Capsule's libretro core)**: the same flow on English FireRed / LeafGreen 1.0 and French FireRed
+(`libretro/pd_coop_frlg.inc`): a `struct coop_api` whose battle calls all refuse (its STATUS is never ready, battle messages are
+dropped, no story spots) and whose trade calls are the FireRed engine's own (the free field with gMain.inBattle at bit 1 and the
+quest log's replay refused, the START menu's top level, GetMonData / SpeciesToNationalPokedexNum / GetSetPokedexFlag, the trade
+evolution, SaveQuestLogData + IncrementGameStat + TrySavingData). Every address and callee CRC is the cart's own,
+`libretro/pd_coop_frlg_gen.h` from `scripts/gen_coop_frlg.py` (pret/pokefirered's FireRed and LeafGreen builds; French FireRed
+mapped by code with gen_coop_emerald_fr.py's Mapper). Checked headless on French FireRed: a MACHOKE for a PIKACHU, the trade
+evolution, both games saved. No French LeafGreen (no cart to map).
 
 ### The link bridge (a joined battle as a link battle)
 

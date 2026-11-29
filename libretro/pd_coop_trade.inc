@@ -51,8 +51,10 @@ static struct {
 /* The game's own save counter (gameStats[GAME_STAT_SAVED_GAME] ^ encryptionKey): every save, ours or the START menu's, adds one. */
 static uint32_t tr_save_count(void) {
   uint32_t sb1 = 0, sb2 = 0, stat = 0, key = 0;
-  if (!pd_lr_read_memory(core, 0x03005D8Cu, &sb1, 4) || !pd_lr_read_memory(core, 0x03005D90u, &sb2, 4) || (sb1 >> 24) != 2 ||
-      (sb2 >> 24) != 2 || !pd_lr_read_memory(core, sb1 + 0x159C, &stat, 4) || !pd_lr_read_memory(core, sb2 + 0xAC, &key, 4))
+  const struct coop_api *api = cb_api();
+  if (!api || !pd_lr_read_memory(core, api->sb1Ptr, &sb1, 4) || !pd_lr_read_memory(core, api->sb2Ptr, &sb2, 4) ||
+      (sb1 >> 24) != 2 || (sb2 >> 24) != 2 || !pd_lr_read_memory(core, sb1 + api->savedStatOff, &stat, 4) ||
+      !pd_lr_read_memory(core, sb2 + api->keyOff, &key, 4))
     return 0;
   return stat ^ key;
 }
@@ -80,7 +82,7 @@ static bool tr_slot_holds(int slot, const uint8_t *mon) {
 static const char *tr_why(void) {
   const struct coop_api *api = cb_api();
   if (!api)
-    return "Emerald only";
+    return "Emerald, FireRed and LeafGreen only";
   if (!cb_connected)
     return "No partner linked";
   if (cb.phase != CBP_IDLE || lb.pumping || tr.pending)
